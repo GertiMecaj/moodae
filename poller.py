@@ -32,7 +32,7 @@ class SnapshotTracker:
             # Retain only Mudae's necessary message data, never unrelated messages.
             clean = {"id": mid, "author": message["author"], "content": message.get("content") or "",
                      "embeds": message.get("embeds") or [], "components": message.get("components") or [],
-                     "reactions": message.get("reactions") or []}
+                     "reactions": message.get("reactions") or [], "mentions": message.get("mentions") or [], "timestamp": message.get("timestamp")}
             clean["id"] = mid
             clean["guild_id"] = str(guild_id)
             clean["channel_id"] = str(channel_id)
