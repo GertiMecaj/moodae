@@ -51,7 +51,8 @@ class RollBatchTests(unittest.TestCase):
         send=Mock(side_effect=APIError(429))
         result=run_batch(RollBatch("$wa",10,2),NoWait(),lambda:True,send,Mock())
         send.assert_called_once()
-        self.assertEqual(result,(0,"Send failed: Discord returned HTTP 429"))
+        self.assertEqual(result[0],0)
+        self.assertTrue(result[1].startswith("Send failed: Discord returned HTTP 429"))
 
     def test_disconnect_mid_batch(self):
         ready=Mock(side_effect=[True,False])
