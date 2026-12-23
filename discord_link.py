@@ -5,6 +5,7 @@ import urllib.request
 import urllib.error
 import urllib.parse
 from roller import COMMANDS
+from poller import SnapshotTracker
 
 API = "https://discord.com/api/v10"
 GATEWAY = "wss://gateway.discord.gg/?v=10&encoding=json"
@@ -26,11 +27,13 @@ class DiscordLink:
         self._socket = None
         self._seq = None
         self._send_lock = threading.Lock()
+        self._polling = False
+        self._poll_readable = set()
         self._opener = urllib.request.build_opener(NoRedirect())
 
     def request(self, path, method="GET", payload=None):
         body = json.dumps(payload).encode("utf-8") if payload is not None else None
-        headers = {"Authorization": self._token, "User-Agent": "MudaeWatch/0.2",
+        headers = {"Authorization": self._token, "User-Agent": "MudaeWatch/0.3",
                    "Accept": "application/json"}
         if body is not None:
             headers["Content-Type"] = "application/json"
@@ -59,18 +62,102 @@ class DiscordLink:
     def is_ready(self):
         return self._ready.is_set() and not self._stop.is_set()
 
+    def can_monitor(self, channel_id):
+        return self.is_ready() and (not self._polling or str(channel_id) in self._poll_readable)
+
+    def get_recent(self, channel_id):
+        if not str(channel_id).isdigit():
+            raise ValueError("Invalid channel identifier")
+        result = self.request(f"/channels/{channel_id}/messages?limit=25")
+        if not isinstance(result, list):
+            raise ConnectionError("Invalid Discord response")
+        return result
+
+    def start_poll(self, guild_id, target_channel, event, status):
+        """Conservative REST monitor: one channel request every two seconds.
+        A rejected request is never retried automatically; inaccessible channels
+        are skipped. Explicitly chosen channels must belong to the selected guild.
+        """
+        self._polling = True
+        self._poll_readable.clear()
+        self._ready.clear()
+        tracker = SnapshotTracker()
+        try:
+            available = self.guild_channels(guild_id)
+            channels = [str(c["id"]) for c in available if str(c.get("id", "")).isdigit()]
+            if target_channel is not None:
+                target_channel = str(target_channel)
+                if target_channel not in channels:
+                    status("Polling stopped: selected channel is not in this server.")
+                    return
+                channels = [target_channel]
+            if not channels:
+                status("Polling stopped: no text channels in this server.")
+                return
+            active = list(channels)
+            index = 0
+            announced = False
+            while active and not self._stop.is_set():
+                cid = active[index % len(active)]
+                try:
+                    messages = self.get_recent(cid)
+                except APIError as err:
+                    if err.code in (403, 404):
+                        active.remove(cid)
+                        self._poll_readable.discard(cid)
+                        if target_channel is not None:
+                            status("Polling stopped: selected channel is not readable.")
+                            return
+                        if not self._poll_readable:
+                            self._ready.clear()
+                        if not active:
+                            status("Polling stopped: no readable text channels.")
+                            return
+                        if self._stop.wait(2):
+                            return
+                        continue
+                    status(f"Polling stopped: Discord returned HTTP {err.code}; no automatic retry.")
+                    return
+                if self._stop.is_set():
+                    return
+                self._poll_readable.add(cid)
+                self._ready.set()
+                if not announced:
+                    status(f"REST polling active • {len(active)} scheduled channel(s) • 2s per request")
+                    announced = True
+                for kind, data in tracker.events(messages, guild_id, cid):
+                    if self._stop.is_set():
+                        return
+                    event(kind, data)
+                index += 1
+                if self._stop.wait(2):
+                    return
+        except APIError as err:
+            status(f"Polling stopped: Discord returned HTTP {err.code}.")
+        except Exception:
+            status("Polling stopped: connection or response failed.")
+        finally:
+            self._ready.clear()
+            self._stop.set()
+            status("Polling disconnected")
+
     def send_roll(self, channel_id, command):
-        if not self.is_ready():
+        if not self.can_monitor(channel_id):
             return False
         if not str(channel_id).isdigit() or command not in COMMANDS:
             raise ValueError("Invalid channel or roll command")
-        result = self.request(f"/channels/{channel_id}/messages", "POST",
-                              {"content": command, "allowed_mentions": {"parse": []}})
+        try:
+            result = self.request(f"/channels/{channel_id}/messages", "POST",
+                                  {"content": command, "allowed_mentions": {"parse": []}})
+        except APIError as err:
+            if err.code in (401, 403, 429):
+                self.stop()
+            raise
         # Some servers may accept the message but Mudae can still reject the roll.
         return bool(isinstance(result, dict) and result.get("id"))
 
     def react(self, channel_id, message_id, emoji):
-        if self._stop.is_set():
+        if not self.can_monitor(channel_id):
             return False
         if not (str(channel_id).isdigit() and str(message_id).isdigit()):
             raise ValueError("Invalid channel or message identifier")
@@ -88,11 +175,12 @@ class DiscordLink:
                 pass
 
     def start(self, event, status):
+        self._polling = False
         # Dependency installed on the user's machine; no credential is passed to pip.
         try:
             import websocket
         except ImportError:
-            status("Missing websocket-client. Run Start_Windows.bat or install requirements.txt.")
+            status("Disconnected — missing websocket-client. Run Start_Windows.bat.")
             return
         self._ready.clear()
 
