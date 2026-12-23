@@ -6,7 +6,7 @@ import queue
 import time
 from collections import OrderedDict
 from rules import MUDAE_ID, parse_roll, match_reason, normal_name, heart_emoji
-from discord_link import DiscordLink, APIError
+from discord_link import DiscordLink, APIError, safe_connection_message
 from roller import COMMANDS, RollBatch, run_batch
 
 # No telemetry, token files or remote service other than Discord.
@@ -161,10 +161,8 @@ class Watcher:
             try:
                 channels = DiscordLink(token).guild_channels(guild_id)
                 self.events.put(("channels", (request_id, guild_id, channels)))
-            except APIError as err:
-                self.events.put(("channel_error", (request_id, str(err))))
-            except Exception:
-                self.events.put(("channel_error", (request_id, "Unable to load channels")))
+            except Exception as err:
+                self.events.put(("channel_error", (request_id, safe_connection_message(err))))
         threading.Thread(target=worker,daemon=True).start()
 
     def start_roller(self):
@@ -217,13 +215,11 @@ class Watcher:
         self.load_btn.configure(state="disabled")
         self.status.set("Loading server list…")
         def worker():
-            link=DiscordLink(token)
             try:
+                link=DiscordLink(token)
                 self.events.put(("guilds",link.guilds()))
-            except APIError as err:
-                self.events.put(("load_error",str(err)))
-            except Exception:
-                self.events.put(("load_error","Server list unavailable. No account changes were made."))
+            except Exception as err:
+                self.events.put(("load_error",safe_connection_message(err)))
         threading.Thread(target=worker,daemon=True).start()
 
     def start(self):
@@ -353,7 +349,10 @@ class Watcher:
                     self.load_btn.configure(state="normal")
                     self.status.set(f"{len(data)} server(s) loaded")
                 elif kind=="load_error":
-                    self.load_btn.configure(state="normal"); self.status.set(data)
+                    self.load_btn.configure(state="normal")
+                    self.status.set("Load servers failed")
+                    messagebox.showerror("Could not load servers", data + "\n\nNo account changes were made. You can share this error text; never share your credential.")
+                    self.status.set(data)
                 elif kind=="channels":
                     request_id, guild_id, channels=data
                     current=self.guilds.get(self.server.get())
