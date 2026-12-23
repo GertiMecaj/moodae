@@ -32,8 +32,8 @@ class Watcher:
     def build(self):
         r = self.root
         r.title("Mudae Watch")
-        r.geometry("900x790")
-        r.minsize(760, 730)
+        r.geometry("900x830")
+        r.minsize(760, 760)
         r.configure(bg="#151922")
         s = ttk.Style(r); s.theme_use("clam")
         s.configure(".", background="#151922", foreground="#eef0f6", font=("Segoe UI", 10))
@@ -67,6 +67,11 @@ class Watcher:
         self.server_box = ttk.Combobox(box,textvariable=self.server,state="readonly")
         self.server_box.grid(row=3,column=0,columnspan=2,sticky="ew",pady=(3,12))
         self.server_box.bind("<<ComboboxSelected>>", lambda _: self.clear_channels())
+        ttk.Label(box,text="Monitor connection").grid(row=4,column=0,sticky="w",columnspan=2)
+        self.monitor_mode = tk.StringVar(value="REST — all text channels")
+        self.monitor_box = ttk.Combobox(box,textvariable=self.monitor_mode,state="readonly",
+            values=("REST — all text channels", "REST — selected Mudae channel", "Gateway — experimental"))
+        self.monitor_box.grid(row=5,column=0,columnspan=2,sticky="ew",pady=(3,12))
         settings=ttk.Frame(frame); settings.pack(fill="x")
         self.threshold=tk.StringVar(value="500")
         self.public_wishes=tk.BooleanVar(value=True)
@@ -111,7 +116,7 @@ class Watcher:
         self.stop_btn=ttk.Button(controls,text="Stop",command=self.disconnect,state="disabled")
         self.stop_btn.pack(side="left",padx=8)
         self.status=tk.StringVar(value="Not connected")
-        ttk.Label(controls,textvariable=self.status,foreground="#9eaac1").pack(side="left",padx=5)
+        ttk.Label(controls,textvariable=self.status,foreground="#9eaac1",wraplength=500).pack(side="left",padx=5)
         ttk.Label(frame,text="Activity",font=("Segoe UI",12,"bold")).pack(anchor="w",pady=(2,5))
         self.tree=ttk.Treeview(frame,columns=("time","character","value","event"),show="headings",height=7)
         for key,label,w in [("time","Time",68),("character","Character",180),("value","Kakera",65),("event","Result",360)]:
@@ -175,8 +180,8 @@ class Watcher:
         if not guild or not channel or str(guild["id"]) != self.channels_guild:
             messagebox.showwarning("Select channel", "Load channels for the selected server and choose the Mudae channel."); return
         link = self.link
-        if not test and (not self.running or not link or not link.is_ready()):
-            messagebox.showwarning("Monitor offline", "Start monitoring and wait for a successful gateway connection before live rolling. Test mode is available without a gateway connection."); return
+        if not test and (not self.running or not link or not link.can_monitor(str(channel["id"]))):
+            messagebox.showwarning("Monitor offline", "Start monitoring and wait until the selected channel is readable. Select REST — selected Mudae channel to monitor one channel promptly. Test mode requires no live monitor."); return
         if not test and not messagebox.askyesno("Run roll batch?",
             f"Send {batch.count} × {batch.command} to #{channel['name']} in {guild['name']}, waiting {batch.delay:g}s between messages?"):
             return
@@ -190,7 +195,7 @@ class Watcher:
         self.roll_status.set(("Test" if test else "Rolling") + f" 0/{batch.count}")
         def worker():
             completed, outcome = run_batch(batch, cancel,
-                ready=lambda: link is not None and link.is_ready(),
+                ready=lambda: link is not None and link.can_monitor(channel_id),
                 send=lambda cmd: link.send_roll(channel_id, cmd),
                 report=lambda n:self.events.put(("roll_progress", (cancel, n, batch, test))),
                 test_mode=test)
@@ -233,6 +238,13 @@ class Watcher:
             messagebox.showwarning("Invalid threshold","Use a whole number, zero or higher."); return
         if not guild or not token:
             messagebox.showwarning("Missing setup","Enter your token, load servers, then select one."); return
+        mode=self.monitor_mode.get()
+        target=None
+        if mode=="REST — selected Mudae channel":
+            channel=self.channels.get(self.channel.get())
+            if not channel or self.channels_guild != str(guild["id"]):
+                messagebox.showwarning("Select channel","Load channels and choose the Mudae channel in the auto roller section first."); return
+            target=str(channel["id"])
         self.active_guild=str(guild["id"])
         self.link=DiscordLink(token)
         self.cache.clear(); self.seen.clear()
@@ -240,8 +252,14 @@ class Watcher:
         self.status.set("Connecting…")
         self.start_btn.configure(state="disabled"); self.load_btn.configure(state="disabled")
         self.stop_btn.configure(state="normal"); self.server_box.configure(state="disabled"); self.token_entry.configure(state="disabled")
+        self.monitor_box.configure(state="disabled")
         link=self.link
-        threading.Thread(target=link.start,args=(lambda typ,data:self.events.put(("gateway",(link,typ,data))),lambda msg:self.events.put(("status",(link,msg)))),daemon=True).start()
+        event=lambda typ,data:self.events.put(("gateway",(link,typ,data)))
+        status=lambda msg:self.events.put(("status",(link,msg)))
+        if mode.startswith("REST"):
+            threading.Thread(target=link.start_poll,args=(self.active_guild,target,event,status),daemon=True).start()
+        else:
+            threading.Thread(target=link.start,args=(event,status),daemon=True).start()
 
     def disconnect(self):
         self.stop_roller()
@@ -254,6 +272,7 @@ class Watcher:
         self.status.set("Not connected")
         self.start_btn.configure(state="normal"); self.load_btn.configure(state="normal")
         self.stop_btn.configure(state="disabled"); self.server_box.configure(state="readonly"); self.token_entry.configure(state="normal")
+        self.monitor_box.configure(state="readonly")
 
     def handle(self,typ,msg):
         if not self.running: return
@@ -373,7 +392,7 @@ class Watcher:
                 elif kind=="status":
                     link,msg=data
                     if link is self.link:
-                        if msg.startswith("Disconnected"):
+                        if msg.startswith(("Disconnected","Polling stopped","Polling disconnected")):
                             self.disconnect()
                         self.status.set(msg)
                 elif kind=="action":
