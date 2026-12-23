@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0
+
+- Selected-channel REST polling checks every second plus request latency; all-channel scanning remains at two seconds per request.
+- Removed fixed extra one-second reaction cooldown, replacing it with a bounded serial claim worker that starts immediately.
+- Report local detection-to-response latency; stop queued work when the monitor disconnects or a rate-limit/auth error occurs.
+- Increased desktop event processing cadence without changing server authentication.
+
 ## 0.4.0
 
 - Separate full-height Characters, Setup & rolling, and Activity tabs.
