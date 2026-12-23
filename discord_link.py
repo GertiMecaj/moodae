@@ -4,16 +4,37 @@ import threading
 import urllib.request
 import urllib.error
 import urllib.parse
+import socket
+import ssl
+import http.client
 from roller import COMMANDS
 from poller import SnapshotTracker
 
 API = "https://discord.com/api/v10"
 GATEWAY = "wss://gateway.discord.gg/?v=10&encoding=json"
+# Keep the original v0.1 read-only request identity stable between app updates.
+HTTP_USER_AGENT = "MudaeWatch/0.1"
 
 class APIError(Exception):
     def __init__(self, code):
         self.code = code
-        super().__init__(f"Discord returned HTTP {code}")
+        hints = {
+            401: "credential rejected; confirm the locally entered credential is current",
+            403: "access refused",
+            429: "rate limited; wait before retrying",
+        }
+        hint = hints.get(code, "service unavailable" if 500 <= code < 600 else
+                         "unexpected redirect refused" if 300 <= code < 400 else "")
+        super().__init__(f"Discord returned HTTP {code}" + (f" — {hint}" if hint else ""))
+
+class ConnectionIssue(Exception):
+    """A deliberately sanitized explanation, safe for the UI."""
+
+def safe_connection_message(error):
+    if isinstance(error, (APIError, ConnectionIssue)):
+        return str(error)
+    # Never show raw exception strings or response bodies: they may include credentials.
+    return "Unexpected local error (" + type(error).__name__ + "). No credential or response body was logged."
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -32,24 +53,61 @@ class DiscordLink:
         self._opener = urllib.request.build_opener(NoRedirect())
 
     def request(self, path, method="GET", payload=None):
-        body = json.dumps(payload).encode("utf-8") if payload is not None else None
-        headers = {"Authorization": self._token, "User-Agent": "MudaeWatch/0.3",
-                   "Accept": "application/json"}
-        if body is not None:
+        # Same GET request path and headers as the original server loader.
+        token = self._token
+        if not token or any(ord(c) <= 32 or ord(c) >= 127 for c in token):
+            raise ConnectionIssue("Credential contains whitespace or unsupported characters. Check the local field.")
+        headers = {"Authorization": token, "User-Agent": HTTP_USER_AGENT, "Accept": "application/json"}
+        if payload is None:
+            req = urllib.request.Request(API + path, method=method, headers=headers)
+        else:
             headers["Content-Type"] = "application/json"
-        req = urllib.request.Request(API + path, data=body, method=method, headers=headers)
+            req = urllib.request.Request(API + path, data=json.dumps(payload).encode("utf-8"),
+                                         method=method, headers=headers)
         try:
             with self._opener.open(req, timeout=12) as response:
                 data = response.read()
-                return json.loads(data) if data else None
         except urllib.error.HTTPError as e:
             raise APIError(e.code) from None
-        except (urllib.error.URLError, TimeoutError):
-            raise ConnectionError("Could not reach Discord") from None
+        except urllib.error.URLError as e:
+            reason = e.reason
+            if isinstance(reason, ssl.SSLCertVerificationError):
+                msg = "Windows/Python could not verify Discord's TLS certificate. Check the date, certificate store or network."
+            elif isinstance(reason, socket.gaierror):
+                msg = "DNS lookup for Discord failed. Check your connection and DNS."
+            elif isinstance(reason, (TimeoutError, socket.timeout)):
+                msg = "Connection to Discord timed out (12 seconds)."
+            elif isinstance(reason, ssl.SSLError):
+                msg = "TLS connection to Discord failed."
+            elif isinstance(reason, ConnectionRefusedError):
+                msg = "The connection to Discord was refused."
+            else:
+                msg = "Network connection to Discord failed (" + type(reason).__name__ + ")."
+            raise ConnectionIssue(msg) from None
+        except (TimeoutError, socket.timeout):
+            raise ConnectionIssue("Discord did not respond within 12 seconds.") from None
+        except ssl.SSLError:
+            raise ConnectionIssue("TLS connection to Discord failed.") from None
+        except (http.client.HTTPException, OSError) as e:
+            raise ConnectionIssue("Network/HTTP connection failed (" + type(e).__name__ + ").") from None
+        if not data:
+            return None
+        try:
+            return json.loads(data)
+        except (ValueError, UnicodeError):
+            raise ConnectionIssue("Discord returned a non-JSON response. The request may have been blocked or interrupted.") from None
 
     def guilds(self):
         result = self.request("/users/@me/guilds")
-        return sorted(result or [], key=lambda x: x.get("name", "").casefold())
+        if not isinstance(result, list):
+            raise ConnectionIssue("Discord returned an unexpected server-list format.")
+        valid = []
+        for item in result:
+            if isinstance(item, dict) and str(item.get("id", "")).isdigit():
+                valid.append(dict(item, name=str(item.get("name") or "Unnamed server")))
+        if result and not valid:
+            raise ConnectionIssue("Discord returned server data without readable server identifiers.")
+        return sorted(valid, key=lambda x: x["name"].casefold())
 
     def guild_channels(self, guild_id):
         if not str(guild_id).isdigit():
