@@ -20,6 +20,8 @@ class WatcherTests(unittest.TestCase):
         self.w.root=Mock()
         self.w.link=Mock()
         self.w.log=Mock()
+        self.w.record_character=Mock(return_value='1:0')
+        self.w.set_character_result=Mock()
 
     def message(self, mid="1", guild="100", channel="201", **args):
         return dict(roll(**args),id=mid,guild_id=guild,channel_id=channel)
@@ -63,5 +65,64 @@ class WatcherTests(unittest.TestCase):
         self.w.handle("MESSAGE_CREATE",self.message(emoji=None,button=True))
         self.w.log.assert_called_once()
         self.w.link.react.assert_not_called()
+
+    def test_below_threshold_is_recorded_without_reaction(self):
+        self.w.handle("MESSAGE_CREATE",self.message(value=35))
+        self.w.record_character.assert_called_once()
+        self.assertEqual(self.w.record_character.call_args.args[1].kakera,35)
+        self.assertEqual(self.w.record_character.call_args.args[3],"Not matched")
+        self.w.link.react.assert_not_called()
+
+    def test_owned_character_is_recorded(self):
+        self.w.handle("MESSAGE_CREATE",self.message(value=999,owned="Belongs to another player"))
+        self.assertEqual(self.w.record_character.call_args.args[3],"Already owned")
+        self.w.link.react.assert_not_called()
+
+    def test_character_without_visible_value_is_recorded(self):
+        m=self.message(emoji=None)
+        m["embeds"][0]["description"]="Example series"
+        self.w.handle("MESSAGE_CREATE",m)
+        self.assertEqual(self.w.record_character.call_args.args[1].series,"Example series")
+        self.assertIsNone(self.w.record_character.call_args.args[1].kakera)
+
+    def test_multi_character_message_displays_all_and_does_not_claim(self):
+        m=self.message(value=999)
+        second=roll(888)["embeds"][0]
+        second["author"]={"name":"Second Character"}
+        m["embeds"].append(second)
+        self.w.handle("MESSAGE_CREATE",m)
+        self.assertEqual(self.w.record_character.call_count,2)
+        self.assertEqual(self.w.record_character.call_args.args[1].name,"Second Character")
+        self.w.link.react.assert_not_called()
+        self.w.log.assert_not_called()
+
+    def test_unrecognized_mudae_message_diagnostic(self):
+        msg=self.message()
+        msg["embeds"]=[]
+        msg["content"]="No rolls left"
+        self.w.handle("MESSAGE_CREATE",msg)
+        self.w.log.assert_called_once()
+        self.assertIn("No rolls left",self.w.log.call_args.args[2])
+        self.w.record_character.assert_not_called()
+
+    def test_record_upserts_instead_of_duplicating(self):
+        w=Watcher.__new__(Watcher)
+        w.character_records=OrderedDict()
+        w.character_actions={}
+        w.channels={"#mudae":{"id":"201","name":"mudae"}}
+        w.character_tree=Mock()
+        w.character_tree.exists.side_effect=[False,True]
+        w.character_count=Mock()
+        from rules import parse_characters
+        m=self.message(value=99,emoji=None)
+        c=parse_characters(m)[0]
+        self.assertEqual(w.record_character("1",c,m,"Not matched"),"1:0")
+        m["embeds"][0]["description"]="Example series\n**123** <:kakera:12345>"
+        c=parse_characters(m)[0]
+        self.assertEqual(w.record_character("1",c,m,"Not matched"),"1:0")
+        self.assertEqual(len(w.character_records),1)
+        w.character_tree.insert.assert_called_once()
+        w.character_tree.item.assert_called_once()
+        self.assertEqual(w.character_records["1:0"]["roll"].kakera,123)
 
 if __name__=="__main__": unittest.main()
