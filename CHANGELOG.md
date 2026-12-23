@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.1
+
+- Distinguishes character lookup messages from rolls using direct reference/interaction metadata and unambiguous recent command context.
+- Adds Message type to the Characters table; lookups never trigger claim attempts or misleading waiting-for-heart states.
+- Marks unverified character data and confirmed rolls without a visible heart explicitly instead of assuming they are claimable.
+- Preserves lookup classification across later message/reaction updates. Stores only command category and message ID for context.
+
 ## 0.6.0
 
 - Optional hourly rolling schedule: first batch immediately, then one batch each 60 minutes from the first start.
