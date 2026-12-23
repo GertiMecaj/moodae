@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0
+
+- Added explicit REST polling for all text channels or a selected Mudae channel.
+- Detects fresh Mudae messages and reaction changes without a Gateway session; ignores pre-start and expired messages.
+- Live roll and claim actions require readability of the relevant channel.
+- Stops on authorization and rate-limit failures; skips unreadable channels in all-channel mode.
+- Kept experimental Gateway mode with its authentication diagnostics. REST connectivity remains live-unverified.
+
 ## 0.2.0
 
 - Added an explicit auto-roller channel selector, command selection, configurable count and delay, and finite batch progress.
