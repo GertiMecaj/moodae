@@ -9,7 +9,7 @@ from datetime import datetime
 from collections import OrderedDict
 from rules import MUDAE_ID, parse_characters, match_reason, normal_name, heart_emoji
 from discord_link import DiscordLink, APIError, safe_connection_message
-from roller import COMMANDS, RollBatch, run_batch
+from roller import COMMANDS, RollBatch, run_schedule
 from claims import ImmediateClaims
 
 # No telemetry, token files or remote service other than Discord.
@@ -94,7 +94,7 @@ class Watcher:
         self.wishlist=tk.Text(frame,height=3,bg="#252b38",fg="#eef0f6",insertbackground="#eef0f6",relief="flat",font=("Segoe UI",10))
         self.wishlist.pack(fill="x")
 
-        # Auto roller: explicit destination and bounded batch; no background repeat.
+        # Auto roller: explicitly enabled hourly repeating with bounded batches.
         roller = ttk.Frame(frame); roller.pack(fill="x", pady=(12, 0))
         ttk.Label(roller, text="Auto roller", font=("Segoe UI", 12, "bold")).grid(row=0, column=0, sticky="w", columnspan=4)
         self.channel = tk.StringVar()
@@ -108,17 +108,23 @@ class Watcher:
         self.roll_delay = tk.StringVar(value="3")
         options=ttk.Frame(roller); options.grid(row=2, column=0,columnspan=4,sticky="ew")
         ttk.Label(options,text="Command").pack(side="left")
-        ttk.Combobox(options, textvariable=self.roll_command, values=COMMANDS, state="readonly", width=7).pack(side="left", padx=(5,15))
+        self.roll_command_box=ttk.Combobox(options,textvariable=self.roll_command,values=COMMANDS,state="readonly",width=7)
+        self.roll_command_box.pack(side="left",padx=(5,15))
         ttk.Label(options,text="Rolls").pack(side="left")
-        ttk.Entry(options,textvariable=self.roll_count,width=5).pack(side="left",padx=(5,15))
+        self.roll_count_entry=ttk.Entry(options,textvariable=self.roll_count,width=5)
+        self.roll_count_entry.pack(side="left",padx=(5,15))
         ttk.Label(options,text="Delay (s)").pack(side="left")
-        ttk.Entry(options,textvariable=self.roll_delay,width=6).pack(side="left",padx=(5,15))
+        self.roll_delay_entry=ttk.Entry(options,textvariable=self.roll_delay,width=6)
+        self.roll_delay_entry.pack(side="left",padx=(5,15))
         self.roll_start_btn=ttk.Button(options,text="Start rolling",style="Accent.TButton",command=self.start_roller)
         self.roll_start_btn.pack(side="left")
         self.roll_stop_btn=ttk.Button(options,text="Stop rolling",command=self.stop_roller,state="disabled")
         self.roll_stop_btn.pack(side="left",padx=(8,0))
+        self.repeat_hourly=tk.BooleanVar(value=False)
+        self.repeat_check=ttk.Checkbutton(roller,text="Repeat every hour until stopped",variable=self.repeat_hourly)
+        self.repeat_check.grid(row=3,column=0,columnspan=4,sticky="w",pady=(8,0))
         self.roll_status=tk.StringVar(value="Auto roller idle")
-        ttk.Label(roller,textvariable=self.roll_status,foreground="#9eaac1",wraplength=800).grid(row=3,column=0,columnspan=4,sticky="w",pady=(5,0))
+        ttk.Label(roller,textvariable=self.roll_status,foreground="#9eaac1",wraplength=800).grid(row=4,column=0,columnspan=4,sticky="w",pady=(5,0))
 
         controls=ttk.Frame(frame); controls.pack(fill="x",pady=12)
         self.start_btn=ttk.Button(controls,text="Start monitoring",style="Accent.TButton",command=self.start)
@@ -134,6 +140,7 @@ class Watcher:
         table_head=ttk.Frame(characters); table_head.pack(fill="x",pady=(0,4))
         self.character_count=tk.StringVar(value="0 characters detected")
         ttk.Label(table_head,textvariable=self.character_count).pack(side="left",padx=(4,8))
+        ttk.Label(table_head,textvariable=self.roll_status,foreground="#9eaac1").pack(side="left",padx=(8,8))
         ttk.Button(table_head,text="Clear table",command=self.clear_character_table).pack(side="right",padx=(4,0))
         ttk.Button(table_head,text="View details",command=self.show_character_details).pack(side="right")
         grid=ttk.Frame(characters); grid.pack(fill="both",expand=True)
@@ -294,6 +301,7 @@ class Watcher:
         guild = self.guilds.get(self.server.get())
         channel = self.channels.get(self.channel.get())
         test = self.dry_run.get()
+        repeat = self.repeat_hourly.get()
         try:
             batch = RollBatch.parse(self.roll_command.get(), self.roll_count.get(), self.roll_delay.get())
         except ValueError as err:
@@ -303,8 +311,9 @@ class Watcher:
         link = self.link
         if not test and (not self.running or not link or not link.can_monitor(str(channel["id"]))):
             messagebox.showwarning("Monitor offline", "Start monitoring and wait until the selected channel is readable. Select REST — selected Mudae channel to monitor one channel promptly. Test mode requires no live monitor."); return
+        schedule_text=" The batch will repeat hourly until stopped." if repeat else ""
         if not test and not messagebox.askyesno("Run roll batch?",
-            f"Send {batch.count} × {batch.command} to #{channel['name']} in {guild['name']}, waiting {batch.delay:g}s between messages?"):
+            f"Send {batch.count} × {batch.command} to #{channel['name']} in {guild['name']}, waiting {batch.delay:g}s between messages?"+schedule_text):
             return
         cancel = threading.Event()
         self.roll_cancel = cancel
@@ -313,14 +322,20 @@ class Watcher:
         self.roll_stop_btn.configure(state="normal")
         self.channel_btn.configure(state="disabled")
         self.channel_box.configure(state="disabled")
+        self.repeat_check.configure(state="disabled")
+        self.roll_command_box.configure(state="disabled")
+        self.roll_count_entry.configure(state="disabled")
+        self.roll_delay_entry.configure(state="disabled")
         self.roll_status.set(("Test" if test else "Rolling") + f" 0/{batch.count}")
         def worker():
-            completed, outcome = run_batch(batch, cancel,
+            total, finished, outcome = run_schedule(batch, cancel,
                 ready=lambda: link is not None and link.can_monitor(channel_id),
                 send=lambda cmd: link.send_roll(channel_id, cmd),
-                report=lambda n:self.events.put(("roll_progress", (cancel, n, batch, test))),
-                test_mode=test)
-            self.events.put(("roll_done", (cancel, completed, batch, outcome, test)))
+                report=lambda cycle,n:self.events.put(("roll_progress",(cancel,cycle,n,batch,test))),
+                completed_batch=lambda cycle,n:self.events.put(("roll_batch_done",(cancel,cycle,n,batch,test))),
+                countdown=lambda seconds,cycle:self.events.put(("roll_wait",(cancel,seconds,cycle,test))),
+                test_mode=test, repeat_hourly=repeat)
+            self.events.put(("roll_done",(cancel,total,finished,outcome,test)))
         threading.Thread(target=worker, daemon=True).start()
         if not test:
             self.tabs.select(self.character_page)
@@ -545,21 +560,35 @@ class Watcher:
                         self.channel_btn.configure(state="normal")
                         self.roll_status.set(msg)
                 elif kind=="roll_progress":
-                    cancel, n, batch, test=data
+                    cancel, cycle, n, batch, test=data
                     if cancel is self.roll_cancel:
                         verb="Test" if test else "Sent"
-                        self.roll_status.set(f"{verb} {n}/{batch.count}")
-                        self.log("Auto roller",None,f"{verb} {batch.command} ({n}/{batch.count})")
+                        self.roll_status.set(f"Batch {cycle}: {verb} {n}/{batch.count}")
+                        self.log("Auto roller",None,f"Batch {cycle}: {verb} {batch.command} ({n}/{batch.count})")
+                elif kind=="roll_batch_done":
+                    cancel,cycle,n,batch,test=data
+                    if cancel is self.roll_cancel:
+                        self.log("Auto roller",None,f"Batch {cycle} completed ({n}/{batch.count})")
+                elif kind=="roll_wait":
+                    cancel,seconds,cycle,test=data
+                    if cancel is self.roll_cancel:
+                        h,rem=divmod(seconds,3600); m,sec=divmod(rem,60)
+                        self.roll_status.set(f"Next {'test ' if test else ''}batch {cycle} in {h:02d}:{m:02d}:{sec:02d}")
                 elif kind=="roll_done":
-                    cancel, n, batch, outcome, test=data
+                    cancel,total,finished,outcome,test=data
                     if cancel is self.roll_cancel:
                         self.roll_cancel=None
                         self.roll_start_btn.configure(state="normal")
                         self.roll_stop_btn.configure(state="disabled")
                         self.channel_box.configure(state="readonly")
                         self.channel_btn.configure(state="normal")
-                        self.roll_status.set(f"{outcome} — {n}/{batch.count} " + ("simulated" if test else "sent"))
-                        self.log("Auto roller",None,f"{outcome} ({n}/{batch.count})")
+                        self.repeat_check.configure(state="normal")
+                        self.roll_command_box.configure(state="readonly")
+                        self.roll_count_entry.configure(state="normal")
+                        self.roll_delay_entry.configure(state="normal")
+                        verb="simulated" if test else "sent"
+                        self.roll_status.set(f"{outcome} — {total} {verb}, {finished} completed batch(es)")
+                        self.log("Auto roller",None,f"{outcome}: {total} {verb}, {finished} completed batch(es)")
                 elif kind=="gateway":
                     link,typ,msg=data
                     if link is self.link:
@@ -581,7 +610,7 @@ class Watcher:
                         self.disconnect(); self.status.set(msg)
         except queue.Empty:
             pass
-        self.root.after(100,self.drain)
+        self.root.after(25,self.drain)
 
     def close(self):
         self.disconnect()
