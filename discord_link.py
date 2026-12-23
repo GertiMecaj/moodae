@@ -132,7 +132,8 @@ class DiscordLink:
         return result
 
     def start_poll(self, guild_id, target_channel, event, status):
-        """Conservative REST monitor: one channel request every two seconds.
+        """REST monitor: one request each second for a selected channel;
+        two seconds per channel in all-channel mode. Requests never overlap.
         A rejected request is never retried automatically; inaccessible channels
         are skipped. Explicitly chosen channels must belong to the selected guild.
         """
@@ -153,6 +154,7 @@ class DiscordLink:
                 status("Polling stopped: no text channels in this server.")
                 return
             active = list(channels)
+            interval = 1.0 if target_channel is not None else 2.0
             index = 0
             announced = False
             while active and not self._stop.is_set():
@@ -171,7 +173,7 @@ class DiscordLink:
                         if not active:
                             status("Polling stopped: no readable text channels.")
                             return
-                        if self._stop.wait(2):
+                        if self._stop.wait(interval):
                             return
                         continue
                     status(f"Polling stopped: Discord returned HTTP {err.code}; no automatic retry.")
@@ -181,14 +183,14 @@ class DiscordLink:
                 self._poll_readable.add(cid)
                 self._ready.set()
                 if not announced:
-                    status(f"REST polling active • {len(active)} scheduled channel(s) • 2s per request")
+                    status(f"REST polling active • {len(active)} scheduled channel(s) • {interval:g}s per request")
                     announced = True
                 for kind, data in tracker.events(messages, guild_id, cid):
                     if self._stop.is_set():
                         return
                     event(kind, data)
                 index += 1
-                if self._stop.wait(2):
+                if self._stop.wait(interval):
                     return
         except APIError as err:
             status(f"Polling stopped: Discord returned HTTP {err.code}.")
@@ -220,7 +222,12 @@ class DiscordLink:
         if not (str(channel_id).isdigit() and str(message_id).isdigit()):
             raise ValueError("Invalid channel or message identifier")
         url_emoji = urllib.parse.quote(emoji, safe="")
-        self.request(f"/channels/{channel_id}/messages/{message_id}/reactions/{url_emoji}/@me", "PUT")
+        try:
+            self.request(f"/channels/{channel_id}/messages/{message_id}/reactions/{url_emoji}/@me", "PUT")
+        except APIError as err:
+            if err.code in (401,403,429):
+                self.stop()
+            raise
         return True
 
     def stop(self):
