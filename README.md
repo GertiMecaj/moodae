@@ -1,0 +1,40 @@
+# Mudae Watch 0.1 — local desktop prototype
+
+This experimental Windows-friendly Python app monitors one selected Discord server for messages from Mudae (official bot ID 432610292342587392). It checks a strict greater-than kakera threshold (500 by default), publicly displayed wishlist indicators for any player, and an optional local character list.
+
+## Important limitations
+
+- Discord disallows automating normal user accounts outside its official bot/OAuth API; using a personal token may lead to account termination. Friends' consent does not override Discord's policy. A personal token is a powerful credential; do not share it, send it to ChatGPT, or save it in code. This prototype accepts it only in local memory and sends it to Discord's own endpoints. It never stores it or transmits it to another service. It does not retrieve tokens from the Discord client.
+- The personal-account protocol is unsupported. Discord may refuse the server-list request, gateway login or reactions. This build has not been live-tested with an account. No bypass or retries are implemented.
+- By default it does not send any reactions. Turn off Test mode only if you accept the risks.
+- It reacts only when a recognized heart reaction is actually on a matching message. If a roll uses a claim button, it will show an alert but will not press the button. It doesn't try to bypass claim restrictions.
+- It cannot see hidden/private wishlists; wishes must be visible in the same Mudae message or be entered into the local list. The parser recognizes common English wish phrases and kakera emoji/text formats. Unfamiliar variants can be missed. A successful HTTP reaction does not prove that a character was claimed.
+- It monitors live events in one chosen server, not earlier messages, DMs, or any other servers. It does not collect rewards in Mudae beyond the selected character reaction.
+- It stops on risky auth/rate-limit failures, and never automatically retries a failed reaction.
+
+## Windows setup
+
+1. In GitHub Desktop choose **File → Clone repository → URL**, enter `https://github.com/GertiMecaj/moodae.git`, then clone it to a local folder.
+2. Install Python 3.10+ from https://www.python.org/downloads/ if you do not have it.
+3. Double-click Start_Windows.bat. The first run creates a local virtual environment; each subsequent run checks the cloned dependency list.
+4. Enter your own credential only in the app's masked token field. Click Load servers.
+5. Select a server. Modify the threshold and optional wishlist, then Start monitoring.
+6. Use Test mode while friends roll characters to check the parser. It will show qualifying heart-reaction rolls in Activity. The toggle requires confirmation before any live reaction is possible.
+7. Stop or close the app to disconnect. Nothing is persisted.
+
+macOS/Linux: run python3 -m venv .venv, then .venv/bin/python -m pip install -r requirements.txt, and .venv/bin/python app.py. Tkinter must be available.
+
+## Install updates with GitHub Desktop
+
+1. Stop monitoring and close the application.
+2. Open GitHub Desktop and select the `moodae` repository and the `main` branch.
+3. Click **Fetch origin**, then **Pull origin** when updates are available.
+4. From that same cloned directory, run `Start_Windows.bat` again.
+
+The launcher runs directly from the clone, so no separate ZIP download or file copying is needed. The Git repository contains source and tests only. Your token must stay on your device: enter it only into the local app and never create or commit a token file.
+
+## Testing
+
+Run python -m unittest test_rules.py to test the offline parsing logic. The test fixtures are synthetic.
+
+This is source code, not a compiled Windows installer. It has no Discord support guarantee and has not been tested against live Discord messages.
