@@ -1,4 +1,4 @@
-# Mudae Watch 0.3.1 — local desktop prototype
+# Mudae Watch 0.4.0 — local desktop prototype
 
 This experimental Windows-friendly Python app monitors one selected Discord server for messages from Mudae (official bot ID 432610292342587392). It checks a strict greater-than kakera threshold (500 by default), publicly displayed wishlist indicators for any player, and an optional local character list.
 
@@ -23,6 +23,16 @@ This experimental Windows-friendly Python app monitors one selected Discord serv
 7. Stop or close the app to disconnect. Nothing is persisted.
 
 macOS/Linux: run python3 -m venv .venv, then .venv/bin/python -m pip install -r requirements.txt, and .venv/bin/python app.py. Tkinter must be available.
+
+## Character table
+
+The **Characters** tab now shows every recognized Mudae character message received while monitoring, independently of the claim threshold or wish filter. Roll command progress and system events are in the separate **Activity** tab. The character rows show names, series, kakera, public wishes, ownership, channel, decisions, claim and like ranks, and visible claim controls.
+
+- Double-click a row or select **View details** for all detected metadata and visible message text. Use Open Discord message to inspect the original.
+- Missing or hidden values are shown as unknown/not shown rather than guessed. The parser understands common English Mudae embed formats, both value-before and value-after kakera symbols, and labeled fields.
+- Reactions and other updates refresh each existing row; multiple character embeds produce separate rows without an ambiguous automatic claim.
+- The newest 1,000 detected characters are kept locally in memory for the current app session. This is not a database or a historical dump of every character in Mudae.
+- Actual message delivery and new/future embed variants may still be missed, and the REST polling limit and monitoring scope still apply. Live Discord testing is not performed during development.
 
 ## Troubleshooting server loading
 
