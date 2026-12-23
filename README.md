@@ -1,4 +1,4 @@
-# Mudae Watch 0.1 — local desktop prototype
+# Mudae Watch 0.2 — local desktop prototype
 
 This experimental Windows-friendly Python app monitors one selected Discord server for messages from Mudae (official bot ID 432610292342587392). It checks a strict greater-than kakera threshold (500 by default), publicly displayed wishlist indicators for any player, and an optional local character list.
 
@@ -24,6 +24,15 @@ This experimental Windows-friendly Python app monitors one selected Discord serv
 
 macOS/Linux: run python3 -m venv .venv, then .venv/bin/python -m pip install -r requirements.txt, and .venv/bin/python app.py. Tkinter must be available.
 
+## Auto roller
+
+- Select a server, click **Load channels**, and explicitly select the Mudae text channel.
+- Choose a text roll command (default `$wa`), roll count (default 10), and delay (default 3 seconds; 2–60 seconds supported).
+- Keep **Test mode** checked to simulate the batch without sending anything. To send real commands, uncheck Test mode, connect monitoring successfully, and confirm the batch.
+- Click **Start rolling** to run a finite batch and **Stop rolling** to interrupt it. It automatically stops when the batch is complete, when monitoring disconnects, or on a send error. No automatic retries or indefinite hourly repeating.
+- Count refers to commands sent, not Mudae-confirmed rolls. Mudae's own cooldowns and available rolls still apply; the app does not bypass them or automatically detect the number remaining.
+- If the status says `4003 — session not authenticated`, the live roller remains disabled by its connection check. Personal-account Gateway authentication remains unsupported and has not been resolved by this update.
+
 ## Install updates with GitHub Desktop
 
 1. Stop monitoring and close the application.
@@ -35,6 +44,6 @@ The launcher runs directly from the clone, so no separate ZIP download or file c
 
 ## Testing
 
-Run python -m unittest test_rules.py to test the offline parsing logic. The test fixtures are synthetic.
+Run python -m unittest to test the offline parsing, monitoring and batch roller logic. The test fixtures are synthetic.
 
 This is source code, not a compiled Windows installer. It has no Discord support guarantee and has not been tested against live Discord messages.
