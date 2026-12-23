@@ -81,6 +81,20 @@ def classify_character(message, roll):
         return "Roll"
     return "Unverified"
 
+DEFAULT_CLAIM_HEART = "💖"
+
+def claim_reaction(message, roll):
+    """Use an existing heart, or add the standard heart to a confirmed text roll.
+    Never infer eligibility from character information alone or a claim button.
+    """
+    if classify_character(message,roll)!="Roll" or roll.owned:
+        return None
+    if roll.emoji:
+        return roll.emoji
+    if not roll.button and message.get("_moodae_kind")=="roll":
+        return DEFAULT_CLAIM_HEART
+    return None
+
 def claimable_character(message, roll):
-    # A lookup must not be claimed even if another member adds a heart.
-    return classify_character(message,roll)=="Roll" and not roll.owned and bool(roll.emoji or roll.button)
+    # Button-only rolls are recognized, but remain manual.
+    return classify_character(message,roll)=="Roll" and not roll.owned and bool(claim_reaction(message,roll) or roll.button)
