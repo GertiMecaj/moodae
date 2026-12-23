@@ -7,6 +7,7 @@ import time
 from collections import OrderedDict
 from rules import MUDAE_ID, parse_roll, match_reason, normal_name, heart_emoji
 from discord_link import DiscordLink, APIError
+from roller import COMMANDS, RollBatch, run_batch
 
 # No telemetry, token files or remote service other than Discord.
 class Watcher:
@@ -17,6 +18,10 @@ class Watcher:
         self.running = False
         self.guilds = {}
         self.active_guild = None
+        self.channels = {}
+        self.channels_guild = None
+        self.channel_request = None
+        self.roll_cancel = None
         self.cache = OrderedDict()
         self.seen = set()
         self.last_react = 0.0
@@ -27,8 +32,8 @@ class Watcher:
     def build(self):
         r = self.root
         r.title("Mudae Watch")
-        r.geometry("820x660")
-        r.minsize(690, 590)
+        r.geometry("900x790")
+        r.minsize(760, 730)
         r.configure(bg="#151922")
         s = ttk.Style(r); s.theme_use("clam")
         s.configure(".", background="#151922", foreground="#eef0f6", font=("Segoe UI", 10))
@@ -61,6 +66,7 @@ class Watcher:
         self.server = tk.StringVar()
         self.server_box = ttk.Combobox(box,textvariable=self.server,state="readonly")
         self.server_box.grid(row=3,column=0,columnspan=2,sticky="ew",pady=(3,12))
+        self.server_box.bind("<<ComboboxSelected>>", lambda _: self.clear_channels())
         settings=ttk.Frame(frame); settings.pack(fill="x")
         self.threshold=tk.StringVar(value="500")
         self.public_wishes=tk.BooleanVar(value=True)
@@ -72,6 +78,33 @@ class Watcher:
         ttk.Label(frame,text="Optional local wishlist (one character per line)").pack(anchor="w",pady=(10,4))
         self.wishlist=tk.Text(frame,height=3,bg="#252b38",fg="#eef0f6",insertbackground="#eef0f6",relief="flat",font=("Segoe UI",10))
         self.wishlist.pack(fill="x")
+
+        # Auto roller: explicit destination and bounded batch; no background repeat.
+        roller = ttk.Frame(frame); roller.pack(fill="x", pady=(12, 0))
+        ttk.Label(roller, text="Auto roller", font=("Segoe UI", 12, "bold")).grid(row=0, column=0, sticky="w", columnspan=4)
+        self.channel = tk.StringVar()
+        self.channel_box = ttk.Combobox(roller, textvariable=self.channel, state="readonly")
+        self.channel_box.grid(row=1, column=0, columnspan=3, sticky="ew", pady=(5,5), padx=(0,8))
+        self.channel_btn = ttk.Button(roller, text="Load channels", command=self.load_channels)
+        self.channel_btn.grid(row=1, column=3, sticky="ew", pady=5)
+        roller.columnconfigure(2, weight=1)
+        self.roll_command = tk.StringVar(value="$wa")
+        self.roll_count = tk.StringVar(value="10")
+        self.roll_delay = tk.StringVar(value="3")
+        options=ttk.Frame(roller); options.grid(row=2, column=0,columnspan=4,sticky="ew")
+        ttk.Label(options,text="Command").pack(side="left")
+        ttk.Combobox(options, textvariable=self.roll_command, values=COMMANDS, state="readonly", width=7).pack(side="left", padx=(5,15))
+        ttk.Label(options,text="Rolls").pack(side="left")
+        ttk.Entry(options,textvariable=self.roll_count,width=5).pack(side="left",padx=(5,15))
+        ttk.Label(options,text="Delay (s)").pack(side="left")
+        ttk.Entry(options,textvariable=self.roll_delay,width=6).pack(side="left",padx=(5,15))
+        self.roll_start_btn=ttk.Button(options,text="Start rolling",style="Accent.TButton",command=self.start_roller)
+        self.roll_start_btn.pack(side="left")
+        self.roll_stop_btn=ttk.Button(options,text="Stop rolling",command=self.stop_roller,state="disabled")
+        self.roll_stop_btn.pack(side="left",padx=(8,0))
+        self.roll_status=tk.StringVar(value="Auto roller idle")
+        ttk.Label(roller,textvariable=self.roll_status,foreground="#9eaac1",wraplength=800).grid(row=3,column=0,columnspan=4,sticky="w",pady=(5,0))
+
         controls=ttk.Frame(frame); controls.pack(fill="x",pady=12)
         self.start_btn=ttk.Button(controls,text="Start monitoring",style="Accent.TButton",command=self.start)
         self.start_btn.pack(side="left")
@@ -86,6 +119,7 @@ class Watcher:
         self.tree.pack(fill="both",expand=True)
 
     def change_mode(self):
+        self.stop_roller()
         if not self.dry_run.get():
             ok=messagebox.askyesno("Enable reactions?",
                "This will attempt one heart reaction per qualifying roll in the selected server using your personal account. Discord may restrict or terminate the account. Continue?")
@@ -96,8 +130,80 @@ class Watcher:
         self.tree.insert("",0,values=(time.strftime("%H:%M:%S"),name,value if value is not None else "—",result))
         for item in self.tree.get_children()[150:]: self.tree.delete(item)
 
+    def clear_channels(self):
+        self.stop_roller()
+        self.channel_request = None
+        self.channels = {}
+        self.channels_guild = None
+        self.channel.set("")
+        self.channel_box.configure(values=())
+        self.channel_btn.configure(state="normal")
+
+    def load_channels(self):
+        if self.roll_cancel is not None:
+            return
+        guild = self.guilds.get(self.server.get())
+        token = self.token.get().strip()
+        if not guild or not token:
+            messagebox.showinfo("Server needed", "Load servers and select one first.")
+            return
+        guild_id = str(guild["id"])
+        request_id = object()
+        self.channel_request = request_id
+        self.channel_btn.configure(state="disabled")
+        self.roll_status.set("Loading channels…")
+        def worker():
+            try:
+                channels = DiscordLink(token).guild_channels(guild_id)
+                self.events.put(("channels", (request_id, guild_id, channels)))
+            except APIError as err:
+                self.events.put(("channel_error", (request_id, str(err))))
+            except Exception:
+                self.events.put(("channel_error", (request_id, "Unable to load channels")))
+        threading.Thread(target=worker,daemon=True).start()
+
+    def start_roller(self):
+        if self.roll_cancel is not None:
+            return
+        guild = self.guilds.get(self.server.get())
+        channel = self.channels.get(self.channel.get())
+        test = self.dry_run.get()
+        try:
+            batch = RollBatch.parse(self.roll_command.get(), self.roll_count.get(), self.roll_delay.get())
+        except ValueError as err:
+            messagebox.showwarning("Invalid roll settings",str(err)); return
+        if not guild or not channel or str(guild["id"]) != self.channels_guild:
+            messagebox.showwarning("Select channel", "Load channels for the selected server and choose the Mudae channel."); return
+        link = self.link
+        if not test and (not self.running or not link or not link.is_ready()):
+            messagebox.showwarning("Monitor offline", "Start monitoring and wait for a successful gateway connection before live rolling. Test mode is available without a gateway connection."); return
+        if not test and not messagebox.askyesno("Run roll batch?",
+            f"Send {batch.count} × {batch.command} to #{channel['name']} in {guild['name']}, waiting {batch.delay:g}s between messages?"):
+            return
+        cancel = threading.Event()
+        self.roll_cancel = cancel
+        channel_id = str(channel["id"])
+        self.roll_start_btn.configure(state="disabled")
+        self.roll_stop_btn.configure(state="normal")
+        self.channel_btn.configure(state="disabled")
+        self.channel_box.configure(state="disabled")
+        self.roll_status.set(("Test" if test else "Rolling") + f" 0/{batch.count}")
+        def worker():
+            completed, outcome = run_batch(batch, cancel,
+                ready=lambda: link is not None and link.is_ready(),
+                send=lambda cmd: link.send_roll(channel_id, cmd),
+                report=lambda n:self.events.put(("roll_progress", (cancel, n, batch, test))),
+                test_mode=test)
+            self.events.put(("roll_done", (cancel, completed, batch, outcome, test)))
+        threading.Thread(target=worker, daemon=True).start()
+
+    def stop_roller(self):
+        if self.roll_cancel is not None:
+            self.roll_cancel.set()
+            self.roll_status.set("Stopping auto roller…")
+
     def load_servers(self):
-        if self.running:
+        if self.running or self.roll_cancel is not None:
             return
         token=self.token.get().strip()
         if not token:
@@ -117,6 +223,7 @@ class Watcher:
 
     def start(self):
         if self.running: return
+        self.stop_roller()
         guild=self.guilds.get(self.server.get())
         token=self.token.get().strip()
         try:
@@ -137,6 +244,7 @@ class Watcher:
         threading.Thread(target=link.start,args=(lambda typ,data:self.events.put(("gateway",(link,typ,data))),lambda msg:self.events.put(("status",(link,msg)))),daemon=True).start()
 
     def disconnect(self):
+        self.stop_roller()
         link=self.link
         self.running=False
         self.link=None
@@ -222,10 +330,42 @@ class Watcher:
                     self.guilds={f"{x['name']}  ({x['id']})":x for x in data}
                     self.server_box.configure(values=list(self.guilds))
                     self.server.set(next(iter(self.guilds),""))
+                    self.clear_channels()
                     self.load_btn.configure(state="normal")
                     self.status.set(f"{len(data)} server(s) loaded")
                 elif kind=="load_error":
                     self.load_btn.configure(state="normal"); self.status.set(data)
+                elif kind=="channels":
+                    request_id, guild_id, channels=data
+                    current=self.guilds.get(self.server.get())
+                    if request_id is self.channel_request and current and str(current.get("id"))==guild_id:
+                        self.channels={f"#{c['name']}  ({c['id']})": c for c in channels}
+                        self.channels_guild=guild_id
+                        self.channel_box.configure(values=list(self.channels))
+                        self.channel.set("")
+                        self.channel_btn.configure(state="normal")
+                        self.roll_status.set(f"{len(channels)} text channel(s) loaded; choose one")
+                elif kind=="channel_error":
+                    request_id, msg=data
+                    if request_id is self.channel_request:
+                        self.channel_btn.configure(state="normal")
+                        self.roll_status.set(msg)
+                elif kind=="roll_progress":
+                    cancel, n, batch, test=data
+                    if cancel is self.roll_cancel:
+                        verb="Test" if test else "Sent"
+                        self.roll_status.set(f"{verb} {n}/{batch.count}")
+                        self.log("Auto roller",None,f"{verb} {batch.command} ({n}/{batch.count})")
+                elif kind=="roll_done":
+                    cancel, n, batch, outcome, test=data
+                    if cancel is self.roll_cancel:
+                        self.roll_cancel=None
+                        self.roll_start_btn.configure(state="normal")
+                        self.roll_stop_btn.configure(state="disabled")
+                        self.channel_box.configure(state="readonly")
+                        self.channel_btn.configure(state="normal")
+                        self.roll_status.set(f"{outcome} — {n}/{batch.count} " + ("simulated" if test else "sent"))
+                        self.log("Auto roller",None,f"{outcome} ({n}/{batch.count})")
                 elif kind=="gateway":
                     link,typ,msg=data
                     if link is self.link:
