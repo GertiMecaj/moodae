@@ -1,4 +1,4 @@
-# Mudae Watch 0.5.0 — local desktop prototype
+# Mudae Watch 0.6.0 — local desktop prototype
 
 This experimental Windows-friendly Python app monitors one selected Discord server for messages from Mudae (official bot ID 432610292342587392). It checks a strict greater-than kakera threshold (500 by default), publicly displayed wishlist indicators for any player, and an optional local character list.
 
@@ -65,8 +65,8 @@ Version 0.5 submits a qualifying, visible-heart claim immediately to a bounded s
 - Select a server, click **Load channels**, and explicitly select the Mudae text channel.
 - Choose a text roll command (default `$wa`), roll count (default 10), and delay (default 3 seconds; 2–60 seconds supported).
 - Keep **Test mode** checked to simulate the batch without sending anything. To send real commands, uncheck Test mode, connect monitoring successfully, and confirm the batch.
-- Click **Start rolling** to run a finite batch and **Stop rolling** to interrupt it. It automatically stops when the batch is complete, when monitoring disconnects, or on a send error. No automatic retries or indefinite hourly repeating.
-- Count refers to commands sent, not Mudae-confirmed rolls. Mudae's own cooldowns and available rolls still apply; the app does not bypass them or automatically detect the number remaining.
+- Click **Start rolling** to run a finite batch and **Stop rolling** to interrupt it. For hourly rolling, first enable **Repeat every hour until stopped**. The first batch begins immediately, and subsequent batches start at 60-minute intervals anchored to that initial start time. The Characters tab and Setup tab show the countdown. The app must remain open and live monitoring must remain connected. It stops on disconnect, send failure or cancellation, and skips missed slots after a long suspension rather than catching up. No automatic retries.
+- Count refers to commands sent per batch, not Mudae-confirmed rolls. The hourly schedule is not automatically aligned to Mudae's server reset minute. Mudae's own cooldowns and available rolls still apply; the app does not bypass them or automatically detect the number remaining.
 - If the Gateway status says `4003 — session not authenticated`, select one of the REST monitor modes and test read access. Live rolling remains disabled until the selected channel can be monitored.
 
 ## Install updates with GitHub Desktop
