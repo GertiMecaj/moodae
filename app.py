@@ -11,7 +11,7 @@ from rules import MUDAE_ID, parse_characters, match_reason, normal_name, heart_e
 from discord_link import DiscordLink, APIError, safe_connection_message
 from roller import COMMANDS, RollBatch, run_schedule
 from claims import ImmediateClaims
-from message_kind import CommandContext, classify_character, claimable_character
+from message_kind import CommandContext, classify_character, claimable_character, claim_reaction
 
 # No telemetry, token files or remote service other than Discord.
 class Watcher:
@@ -202,11 +202,11 @@ class Watcher:
             except (ValueError,OverflowError): pass
         wish=roll.wished_by or ("Yes" if roll.wished else "Not shown")
         ownership=roll.owner or ("Owned" if roll.owned else "Not stated")
-        control=("Emoji" if roll.emoji else "Button" if roll.button else "Not visible")
+        control=("Emoji" if roll.emoji else "Button" if roll.button else "Add 💖" if claim_reaction(msg,roll) else "Not visible")
         result=self.character_actions.get(key,result)
         message_type=classify_character(msg,roll)
         record={"time":stamp,"roll":roll,"channel":self.channel_label(msg.get("channel_id")),
-                "message_type":message_type,"evidence":msg.get("_moodae_evidence"),
+                "message_type":message_type,"evidence":msg.get("_moodae_evidence"),"control":control,
                 "guild_id":str(msg.get("guild_id") or ""),"channel_id":str(msg.get("channel_id") or ""),
                 "message_id":mid,"result":result}
         self.character_records[key]=record
@@ -254,7 +254,7 @@ class Watcher:
                 ("Likes rank",f"#{roll.likes_rank:,}" if roll.likes_rank is not None else None),
                 ("Public wish",roll.wished_by or ("Visible wish" if roll.wished else "Not shown")),
                 ("Owner",roll.owner or ("Owned (name not shown)" if roll.owned else "Not shown")),
-                ("Claim control","Emoji reaction" if roll.emoji else "Button" if roll.button else "Not visible"),
+                ("Claim control",record.get("control") or "Not visible"),
                 ("Channel",record["channel"]),("Message type",record["message_type"]),
                 ("Classification",record.get("evidence")),("Result",record["result"])]
         details=tk.Text(body,height=12,bg="#252b38",fg="#eef0f6",relief="flat",font=("Segoe UI",10),wrap="word")
@@ -483,6 +483,7 @@ class Watcher:
         wishes={normal_name(x) for x in self.wishlist.get("1.0","end").splitlines() if x.strip()}
         for roll in rolls:
             message_type=classify_character(msg,roll)
+            reaction=claim_reaction(msg,roll)
             reason=match_reason(roll,threshold,wishes,self.public_wishes.get()) if valid else None
             if message_type=="Lookup":
                 decision="Lookup — not a roll"
@@ -498,15 +499,17 @@ class Watcher:
                 decision="Matched — multiple characters; manual only"
             elif roll.button and not roll.emoji:
                 decision="Matched — claim button; manual"
-            elif not roll.emoji:
-                decision="Roll has no visible heart — manual claim"
+            elif reaction and not roll.emoji:
+                decision="Matched — add heart immediately"
+            elif not reaction:
+                decision="Roll has no eligible claim control"
             else:
                 decision="Matched"
             key=self.record_character(mid,roll,msg,decision)
             # All recognizable characters are displayed, independent of claim logic.
             if not reason or len(rolls)>1 or not claimable_character(msg,roll):
                 continue
-            if not roll.emoji:
+            if not reaction:
                 if roll.button and (mid,"button") not in self.seen:
                     self.seen.add((mid,"button")); self.log(roll.name,roll.kakera,"Button claim — manual action needed")
                     self.root.bell()
@@ -526,8 +529,9 @@ class Watcher:
             executor=self.claim_executor
             epoch=self.claim_epoch
             detected=time.monotonic()
-            self.set_character_result(key,"Sending heart: "+reason)
-            self.log(roll.name,roll.kakera,"Sending heart: "+reason)
+            label="Adding heart immediately" if not roll.emoji else "Sending heart"
+            self.set_character_result(key,label+": "+reason)
+            self.log(roll.name,roll.kakera,label+": "+reason)
             def action(link=link,roll=roll,key=key,msg=dict(msg),epoch=epoch,detected=detected,mid=mid):
                 try:
                     if epoch is not self.claim_epoch or link is not self.link:
@@ -536,12 +540,19 @@ class Watcher:
                         outcome="Skipped: stale queued claim"
                     elif not link.can_monitor(str(msg["channel_id"])):
                         outcome="Skipped: monitor offline"
-                    elif classify_character(self.cache.get(mid,msg),roll)=="Lookup":
-                        outcome="Cancelled: lookup identified"
                     else:
-                        sent=link.react(str(msg["channel_id"]),mid,roll.emoji)
-                        elapsed=round((time.monotonic()-detected)*1000)
-                        outcome=f"Reaction accepted in {elapsed} ms (claim not verified)" if sent else "Stopped before reaction"
+                        latest=self.cache.get(mid)
+                        current=parse_characters(latest) if latest else []
+                        if len(current)!=1 or current[0].name!=roll.name:
+                            outcome="Cancelled: character message changed or disappeared"
+                        elif classify_character(latest,current[0])=="Lookup":
+                            outcome="Cancelled: lookup identified"
+                        elif not (target:=claim_reaction(latest,current[0])):
+                            outcome="Cancelled: character no longer eligible for a reaction"
+                        else:
+                            sent=link.react(str(msg["channel_id"]),mid,target)
+                            elapsed=round((time.monotonic()-detected)*1000)
+                            outcome=f"Reaction accepted in {elapsed} ms (claim not verified)" if sent else "Stopped before reaction"
                     self.events.put(("action",(link,key,roll.name,roll.kakera,outcome)))
                 except APIError as err:
                     self.events.put(("action",(link,key,roll.name,roll.kakera,str(err))))
