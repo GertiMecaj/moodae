@@ -67,6 +67,7 @@ class MonitorTests(unittest.TestCase):
         self.link._stop.wait=Mock(return_value=True)
         self.link.start_poll("123","20",self.event,self.status)
         self.link.get_recent.assert_called_once_with("20")
+        self.link._stop.wait.assert_called_once_with(1.0)
         self.assertFalse(self.link.is_ready())
 
     def test_channel_outside_server_not_polled(self):
@@ -90,6 +91,7 @@ class MonitorTests(unittest.TestCase):
         self.link._stop.wait=Mock(side_effect=[False,True])
         self.link.start_poll("123",None,self.event,self.status)
         self.assertEqual([call.args[0] for call in self.link.get_recent.call_args_list],["10","20"])
+        self.assertEqual([call.args[0] for call in self.link._stop.wait.call_args_list],[2.0,2.0])
 
     def test_only_a_readable_channel_can_roll(self):
         self.link._polling=True
@@ -105,6 +107,15 @@ class MonitorTests(unittest.TestCase):
         self.link.request=Mock(side_effect=APIError(429))
         with self.assertRaises(APIError):
             self.link.send_roll("10","$wa")
+        self.assertFalse(self.link.is_ready())
+
+    def test_rate_limited_reaction_clears_ready(self):
+        self.link._polling=True
+        self.link._ready.set()
+        self.link._poll_readable.add("10")
+        self.link.request=Mock(side_effect=APIError(429))
+        with self.assertRaises(APIError):
+            self.link.react("10","99","❤️")
         self.assertFalse(self.link.is_ready())
 
 if __name__=="__main__": unittest.main()
