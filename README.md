@@ -1,4 +1,4 @@
-# Mudae Watch 0.4.0 — local desktop prototype
+# Mudae Watch 0.5.0 — local desktop prototype
 
 This experimental Windows-friendly Python app monitors one selected Discord server for messages from Mudae (official bot ID 432610292342587392). It checks a strict greater-than kakera threshold (500 by default), publicly displayed wishlist indicators for any player, and an optional local character list.
 
@@ -45,11 +45,20 @@ If loading still fails, record only that error message. This request is independ
 Version 0.3 adds an authenticated REST option for users who cannot establish the unsupported personal-account Gateway session.
 
 - **REST — all text channels:** scans readable text channels in the chosen server, one request every two seconds. Inaccessible channels are skipped. On a large or busy server, a full scanning cycle can be longer than Mudae's claim window, and messages deeper than the latest 25 in a channel can be missed.
-- **REST — selected Mudae channel:** click **Load channels** in the Auto roller section, choose the Mudae text channel, then select this connection mode. This is faster and recommended for rolling and claiming from a dedicated channel.
+- **REST — selected Mudae channel:** click **Load channels** in the Auto roller section, choose the Mudae text channel, then select this connection mode. This is faster: one sequential read request per second, plus network latency. Recommended for rolling and claiming from a dedicated channel.
 - **Gateway — experimental:** original message-event listener. A 4003 disconnect means Gateway authentication failed or the session was invalidated. Do not assume the REST option fixes the Gateway itself.
 - REST ignores messages predating monitoring and ones more than 30 seconds old to avoid stale claims. It notices recent reaction/claim updates in subsequent snapshots.
 - A 401 or 429 response stops the monitor; no automatic retries. With REST a live roller requires a successful read of the chosen roll channel. If the REST API refuses access, use a fresh credential that belongs to you or switch to an official bot-based design. Never share credentials.
 - No live Discord access was tested while developing this change.
+
+## Faster reaction handling
+
+Version 0.5 submits a qualifying, visible-heart claim immediately to a bounded serial worker, without the old one-second artificial cooldown. A successful HTTP reaction reports elapsed milliseconds from **local detection** to the response, not from the moment Mudae posted the character. It does not prove the claim succeeded.
+
+- Select **REST — selected Mudae channel** for a one-second polling interval. All-channel scanning stays at two seconds per request.
+- Start monitoring, and turn Test mode off only after confirming the risks. An actual visible emoji heart is still required; button-only claims remain manual.
+- Up to four reaction jobs can be active/queued; duplicate messages, stale queued jobs, and any job cancelled by a mode change/disconnect are not retried. A 401/403/429 response stops the connection.
+- Instantaneous claims cannot be guaranteed: REST polling, Mudae's timing/claim restrictions, another player's reaction, and network latency still affect results.
 
 ## Auto roller
 
