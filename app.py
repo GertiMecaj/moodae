@@ -4,8 +4,10 @@ from tkinter import ttk, messagebox
 import threading
 import queue
 import time
+import webbrowser
+from datetime import datetime
 from collections import OrderedDict
-from rules import MUDAE_ID, parse_roll, match_reason, normal_name, heart_emoji
+from rules import MUDAE_ID, parse_characters, match_reason, normal_name, heart_emoji
 from discord_link import DiscordLink, APIError, safe_connection_message
 from roller import COMMANDS, RollBatch, run_batch
 
@@ -25,6 +27,8 @@ class Watcher:
         self.cache = OrderedDict()
         self.seen = set()
         self.last_react = 0.0
+        self.character_records = OrderedDict()
+        self.character_actions = {}
         self.build()
         self.root.after(100, self.drain)
         self.root.protocol("WM_DELETE_WINDOW", self.close)
@@ -32,8 +36,8 @@ class Watcher:
     def build(self):
         r = self.root
         r.title("Mudae Watch")
-        r.geometry("900x830")
-        r.minsize(760, 760)
+        r.geometry("1160x880")
+        r.minsize(790, 740)
         r.configure(bg="#151922")
         s = ttk.Style(r); s.theme_use("clam")
         s.configure(".", background="#151922", foreground="#eef0f6", font=("Segoe UI", 10))
@@ -54,6 +58,10 @@ class Watcher:
         ttk.Label(frame, text="Experimental local roll monitor", foreground="#aab3c4").pack(anchor="w", pady=(1, 12))
         ttk.Label(frame, text="Personal account automation is unsupported by Discord. Use test mode first.",
                   foreground="#e7b56a", wraplength=740).pack(anchor="w", pady=(0, 12))
+        self.tabs=ttk.Notebook(frame)
+        self.tabs.pack(fill="both",expand=True)
+        frame=ttk.Frame(self.tabs,padding=12)
+        self.tabs.add(frame,text="Setup & rolling")
         box = ttk.Frame(frame); box.pack(fill="x")
         ttk.Label(box, text="Discord token (local session only)").grid(row=0, column=0, sticky="w", columnspan=2)
         self.token = tk.StringVar()
@@ -117,11 +125,38 @@ class Watcher:
         self.stop_btn.pack(side="left",padx=8)
         self.status=tk.StringVar(value="Not connected")
         ttk.Label(controls,textvariable=self.status,foreground="#9eaac1",wraplength=500).pack(side="left",padx=5)
-        ttk.Label(frame,text="Activity",font=("Segoe UI",12,"bold")).pack(anchor="w",pady=(2,5))
-        self.tree=ttk.Treeview(frame,columns=("time","character","value","event"),show="headings",height=7)
-        for key,label,w in [("time","Time",68),("character","Character",180),("value","Kakera",65),("event","Result",360)]:
-            self.tree.heading(key,text=label); self.tree.column(key,width=w, minwidth=50, stretch=key in ("character","event"))
-        self.tree.pack(fill="both",expand=True)
+        notebook=self.tabs
+        characters=ttk.Frame(notebook,padding=(5,8)); notebook.add(characters,text="Characters")
+        self.character_page=characters
+        activity=ttk.Frame(notebook,padding=(5,8)); notebook.add(activity,text="Activity")
+        table_head=ttk.Frame(characters); table_head.pack(fill="x",pady=(0,4))
+        self.character_count=tk.StringVar(value="0 characters detected")
+        ttk.Label(table_head,textvariable=self.character_count).pack(side="left",padx=(4,8))
+        ttk.Button(table_head,text="Clear table",command=self.clear_character_table).pack(side="right",padx=(4,0))
+        ttk.Button(table_head,text="View details",command=self.show_character_details).pack(side="right")
+        grid=ttk.Frame(characters); grid.pack(fill="both",expand=True)
+        columns=("time","name","series","kakera","wished","ownership","channel","decision","claims","likes","control")
+        self.character_tree=ttk.Treeview(grid,columns=columns,show="headings",height=8,selectmode="browse")
+        for key,label,w,minw in [("time","Time",72,60),("name","Character",170,100),("series","Series",155,100),
+                             ("kakera","Kakera",75,62),("wished","Wish",80,60),("ownership","Ownership",98,70),
+                             ("channel","Channel",90,70),("decision","Result",205,130),
+                             ("claims","Claims rank",85,70),("likes","Likes rank",85,65),("control","Claim control",100,70)]:
+            self.character_tree.heading(key,text=label)
+            self.character_tree.column(key,width=w,minwidth=minw,stretch=key in ("name","series","decision"),
+                                       anchor="e" if key=="kakera" else "w")
+        ys=ttk.Scrollbar(grid,orient="vertical",command=self.character_tree.yview)
+        xs=ttk.Scrollbar(grid,orient="horizontal",command=self.character_tree.xview)
+        self.character_tree.configure(yscrollcommand=ys.set,xscrollcommand=xs.set)
+        grid.columnconfigure(0,weight=1); grid.rowconfigure(0,weight=1)
+        self.character_tree.grid(row=0,column=0,sticky="nsew")
+        ys.grid(row=0,column=1,sticky="ns"); xs.grid(row=1,column=0,sticky="ew")
+        self.character_tree.bind("<Double-1>",lambda _: self.show_character_details())
+        self.tree=ttk.Treeview(activity,columns=("time","event","result"),show="headings",height=8)
+        for key,label,w in [("time","Time",75),("event","Event",180),("result","Result",450)]:
+            self.tree.heading(key,text=label); self.tree.column(key,width=w,minwidth=60,stretch=key=="result")
+        log_scroll=ttk.Scrollbar(activity,orient="vertical",command=self.tree.yview)
+        self.tree.configure(yscrollcommand=log_scroll.set)
+        log_scroll.pack(side="right",fill="y"); self.tree.pack(side="left",fill="both",expand=True)
 
     def change_mode(self):
         self.stop_roller()
@@ -132,8 +167,93 @@ class Watcher:
                 self.dry_run.set(True)
 
     def log(self, name, value, result):
-        self.tree.insert("",0,values=(time.strftime("%H:%M:%S"),name,value if value is not None else "—",result))
+        label=name if value is None else f"{name} ({value:,} kakera)"
+        self.tree.insert("",0,values=(time.strftime("%H:%M:%S"),label,result))
         for item in self.tree.get_children()[150:]: self.tree.delete(item)
+
+    def clear_character_table(self):
+        self.character_records.clear()
+        self.character_actions.clear()
+        for iid in self.character_tree.get_children():
+            self.character_tree.delete(iid)
+        self.character_count.set("0 characters detected")
+
+    def channel_label(self,channel_id):
+        return next(("#"+str(c["name"]) for c in self.channels.values() if str(c["id"])==str(channel_id)),str(channel_id or "—"))
+
+    def record_character(self, mid, roll, msg, result):
+        key=f"{mid}:{roll.embed_index}"
+        old=self.character_records.get(key)
+        stamp=old["time"] if old else time.strftime("%H:%M:%S")
+        if not old and msg.get("timestamp"):
+            try: stamp=datetime.fromisoformat(str(msg["timestamp"]).replace("Z","+00:00")).astimezone().strftime("%H:%M:%S")
+            except (ValueError,OverflowError): pass
+        wish=roll.wished_by or ("Yes" if roll.wished else "Not shown")
+        ownership=roll.owner or ("Owned" if roll.owned else "Not stated")
+        control=("Emoji" if roll.emoji else "Button" if roll.button else "Not visible")
+        result=self.character_actions.get(key,result)
+        record={"time":stamp,"roll":roll,"channel":self.channel_label(msg.get("channel_id")),
+                "guild_id":str(msg.get("guild_id") or ""),"channel_id":str(msg.get("channel_id") or ""),
+                "message_id":mid,"result":result}
+        self.character_records[key]=record
+        values=(stamp,roll.name,roll.series or "—",f"{roll.kakera:,}" if roll.kakera is not None else "—",
+                wish,ownership,record["channel"],result,
+                f"#{roll.claims_rank:,}" if roll.claims_rank is not None else "—",
+                f"#{roll.likes_rank:,}" if roll.likes_rank is not None else "—",control)
+        if self.character_tree.exists(key):
+            self.character_tree.item(key,values=values)
+        else:
+            self.character_tree.insert("",0,iid=key,values=values)
+        while len(self.character_records)>1000:
+            oldest,_=self.character_records.popitem(last=False)
+            self.character_actions.pop(oldest,None)
+            if self.character_tree.exists(oldest):
+                self.character_tree.delete(oldest)
+        n=len(self.character_records)
+        self.character_count.set(f"{n:,} character"+("s" if n!=1 else "")+" detected")
+        return key
+
+    def set_character_result(self,key,result):
+        self.character_actions[key]=result
+        record=self.character_records.get(key)
+        if record:
+            record["result"]=result
+            if self.character_tree.exists(key):
+                self.character_tree.set(key,"decision",result)
+
+    def show_character_details(self):
+        selection=self.character_tree.selection()
+        if not selection:
+            messagebox.showinfo("Character details","Select a character row first.")
+            return
+        record=self.character_records.get(selection[0])
+        if not record:
+            return
+        roll=record["roll"]
+        dialog=tk.Toplevel(self.root)
+        dialog.title("Character details — "+roll.name)
+        dialog.geometry("650x520"); dialog.minsize(420,400)
+        body=ttk.Frame(dialog,padding=18); body.pack(fill="both",expand=True)
+        ttk.Label(body,text=roll.name,font=("Segoe UI",18,"bold"),wraplength=575).pack(anchor="w")
+        values=[("Series",roll.series),("Kakera",f"{roll.kakera:,}" if roll.kakera is not None else None),
+                ("Claims rank",f"#{roll.claims_rank:,}" if roll.claims_rank is not None else None),
+                ("Likes rank",f"#{roll.likes_rank:,}" if roll.likes_rank is not None else None),
+                ("Public wish",roll.wished_by or ("Visible wish" if roll.wished else "Not shown")),
+                ("Owner",roll.owner or ("Owned (name not shown)" if roll.owned else "Not shown")),
+                ("Claim control","Emoji reaction" if roll.emoji else "Button" if roll.button else "Not visible"),
+                ("Channel",record["channel"]),("Result",record["result"])]
+        details=tk.Text(body,height=12,bg="#252b38",fg="#eef0f6",relief="flat",font=("Segoe UI",10),wrap="word")
+        details.pack(fill="both",expand=True,pady=(9,9))
+        for k,v in values:
+            details.insert("end",f"{k}: {v if v is not None else '—'}\n")
+        if roll.visible_text.strip():
+            details.insert("end","\nVisible Mudae message:\n"+roll.visible_text.strip())
+        details.configure(state="disabled")
+        ids=[record["guild_id"],record["channel_id"],record["message_id"]]
+        if all(x.isdigit() for x in ids):
+            ttk.Button(body,text="Open Discord message",command=lambda:webbrowser.open("https://discord.com/channels/"+"/".join(ids))).pack(side="left")
+        if roll.image_url and roll.image_url.startswith("https://"):
+            ttk.Button(body,text="Open image",command=lambda:webbrowser.open(roll.image_url)).pack(side="left",padx=6)
 
     def clear_channels(self):
         self.stop_roller()
@@ -199,6 +319,8 @@ class Watcher:
                 test_mode=test)
             self.events.put(("roll_done", (cancel, completed, batch, outcome, test)))
         threading.Thread(target=worker, daemon=True).start()
+        if not test:
+            self.tabs.select(self.character_page)
 
     def stop_roller(self):
         if self.roll_cancel is not None:
@@ -283,6 +405,7 @@ class Watcher:
                 old,_=self.cache.popitem(last=False)
                 self.seen.discard((old,"matched"))
                 self.seen.discard((old,"button"))
+                self.seen.discard((old,"unparsed"))
         elif not existing:
             return
         elif typ=="MESSAGE_UPDATE":
@@ -297,45 +420,78 @@ class Watcher:
     def evaluate(self,mid):
         msg=self.cache.get(mid)
         if not msg: return
-        roll=parse_roll(msg)
-        if not roll: return
+        rolls=parse_characters(msg)
+        if not rolls:
+            if (mid,"unparsed") not in self.seen:
+                self.seen.add((mid,"unparsed"))
+                preview=str(msg.get("content") or "").strip()
+                if not preview:
+                    preview=next((str(e.get("title") or (e.get("author") or {}).get("name") or e.get("description") or "").strip()
+                                  for e in (msg.get("embeds") or []) if isinstance(e,dict)),"")
+                self.log("Mudae message",None,"Not a recognized character: "+" ".join(preview.split())[:150] if preview else "Mudae message received without character fields")
+            return
         try:
             threshold=int(self.threshold.get())
-            if threshold<0: return
-        except ValueError: return
+            valid=threshold>=0
+        except ValueError:
+            threshold=0
+            valid=False
         wishes={normal_name(x) for x in self.wishlist.get("1.0","end").splitlines() if x.strip()}
-        reason=match_reason(roll,threshold,wishes,self.public_wishes.get())
-        if not reason: return
-        # Wait for Mudae's own heart reaction. Never react to arbitrary info embeds.
-        if not roll.emoji:
-            if roll.button and (mid,"button") not in self.seen:
-                self.seen.add((mid,"button")); self.log(roll.name,roll.kakera,"Button claim — manual action needed")
-                self.root.bell()
-            return
-        if (mid,"matched") in self.seen: return
-        self.seen.add((mid,"matched"))
-        self.root.bell()
-        if self.dry_run.get():
-            self.log(roll.name,roll.kakera,"Match (test): "+reason)
-            return
-        if time.monotonic()-self.last_react<1.0:
-            self.log(roll.name,roll.kakera,"Skipped: one reaction per second limit")
-            return
-        self.last_react=time.monotonic()
-        self.log(roll.name,roll.kakera,"Sending heart: "+reason)
-        link=self.link
-        def action():
-            try:
-                sent=link.react(str(msg["channel_id"]),mid,roll.emoji)
-                outcome="Reaction accepted (claim not verified)" if sent else "Stopped before reaction"
-                self.events.put(("action",(link,roll.name,roll.kakera,outcome)))
-            except APIError as err:
-                self.events.put(("action",(link,roll.name,roll.kakera,str(err))))
-                if err.code in (401,403,429):
-                    self.events.put(("halt",(link,"Authorization/rate limit; monitoring stopped")))
-            except Exception:
-                self.events.put(("action",(link,roll.name,roll.kakera,"Reaction failed; no retry")))
-        threading.Thread(target=action,daemon=True).start()
+        for roll in rolls:
+            reason=match_reason(roll,threshold,wishes,self.public_wishes.get()) if valid else None
+            if roll.owned:
+                decision="Already owned"
+            elif not valid:
+                decision="Invalid threshold"
+            elif not reason:
+                decision="Not matched" if roll.kakera is not None or roll.wished else "Value or wish not shown"
+            elif len(rolls)>1:
+                decision="Matched — multiple characters; manual only"
+            elif roll.button and not roll.emoji:
+                decision="Matched — claim button; manual"
+            elif not roll.emoji:
+                decision="Matched — waiting for heart"
+            else:
+                decision="Matched"
+            key=self.record_character(mid,roll,msg,decision)
+            # All recognizable characters are displayed, independent of claim logic.
+            if not reason or len(rolls)>1:
+                continue
+            if not roll.emoji:
+                if roll.button and (mid,"button") not in self.seen:
+                    self.seen.add((mid,"button")); self.log(roll.name,roll.kakera,"Button claim — manual action needed")
+                    self.root.bell()
+                continue
+            if (mid,"matched") in self.seen:
+                continue
+            self.seen.add((mid,"matched"))
+            self.root.bell()
+            if self.dry_run.get():
+                outcome="Match (test): "+reason
+                self.set_character_result(key,outcome)
+                self.log(roll.name,roll.kakera,outcome)
+                continue
+            if time.monotonic()-self.last_react<1.0:
+                outcome="Skipped: one reaction per second limit"
+                self.set_character_result(key,outcome)
+                self.log(roll.name,roll.kakera,outcome)
+                continue
+            self.last_react=time.monotonic()
+            self.set_character_result(key,"Sending heart: "+reason)
+            self.log(roll.name,roll.kakera,"Sending heart: "+reason)
+            link=self.link
+            def action(link=link,roll=roll,key=key,msg=dict(msg)):
+                try:
+                    sent=link.react(str(msg["channel_id"]),mid,roll.emoji)
+                    outcome="Reaction accepted (claim not verified)" if sent else "Stopped before reaction"
+                    self.events.put(("action",(link,key,roll.name,roll.kakera,outcome)))
+                except APIError as err:
+                    self.events.put(("action",(link,key,roll.name,roll.kakera,str(err))))
+                    if err.code in (401,403,429):
+                        self.events.put(("halt",(link,"Authorization/rate limit; monitoring stopped")))
+                except Exception:
+                    self.events.put(("action",(link,key,roll.name,roll.kakera,"Reaction failed; no retry")))
+            threading.Thread(target=action,daemon=True).start()
 
     def drain(self):
         try:
@@ -395,8 +551,10 @@ class Watcher:
                             self.disconnect()
                         self.status.set(msg)
                 elif kind=="action":
-                    link,name,value,result=data
-                    if link is self.link: self.log(name,value,result)
+                    link,key,name,value,result=data
+                    if link is self.link:
+                        self.set_character_result(key,result)
+                        self.log(name,value,result)
                 elif kind=="halt":
                     link,msg=data
                     if link is self.link:
