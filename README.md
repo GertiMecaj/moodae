@@ -1,4 +1,4 @@
-# Mudae Watch 0.3 — local desktop prototype
+# Mudae Watch 0.3.1 — local desktop prototype
 
 This experimental Windows-friendly Python app monitors one selected Discord server for messages from Mudae (official bot ID 432610292342587392). It checks a strict greater-than kakera threshold (500 by default), publicly displayed wishlist indicators for any player, and an optional local character list.
 
@@ -23,6 +23,12 @@ This experimental Windows-friendly Python app monitors one selected Discord serv
 7. Stop or close the app to disconnect. Nothing is persisted.
 
 macOS/Linux: run python3 -m venv .venv, then .venv/bin/python -m pip install -r requirements.txt, and .venv/bin/python app.py. Tkinter must be available.
+
+## Troubleshooting server loading
+
+Version 0.3.1 restores the original read-only GET request construction and stable application identifier used by 0.1. A failed Load servers action now displays a sanitized reason (HTTP status, DNS, timeout, TLS verification, invalid response format, or invalid credential characters) instead of a generic failure. The output does not contain the credential or raw response bodies.
+
+If loading still fails, record only that error message. This request is independent of the selected monitor mode. A successful live server load still depends on Discord accepting the credential and the network reaching its service.
 
 ## Monitor connection
 
