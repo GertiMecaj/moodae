@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.0
+
+- Optional hourly rolling schedule: first batch immediately, then one batch each 60 minutes from the first start.
+- Displays batch number, progress and countdown in Setup and Characters.
+- Locks batch settings while active; stops on disconnect, error or user cancellation.
+- Never makes up expired hourly slots after a long suspension. Test mode simulates without sending.
+
 ## 0.5.0
 
 - Selected-channel REST polling checks every second plus request latency; all-channel scanning remains at two seconds per request.
