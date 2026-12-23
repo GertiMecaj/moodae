@@ -1,5 +1,5 @@
 import unittest
-from message_kind import command_kind, CommandContext, classify_character, claimable_character
+from message_kind import command_kind, CommandContext, classify_character, claimable_character, claim_reaction
 from rules import parse_roll
 from poller import SnapshotTracker, DISCORD_EPOCH
 from test_rules import roll
@@ -38,11 +38,16 @@ class ClassificationTests(unittest.TestCase):
         self.assertEqual(classify_character(m,c),"Roll")
         self.assertTrue(claimable_character(m,c))
 
-    def test_roll_without_heart_different_from_lookup_but_not_automatically_reacted(self):
+    def test_confirmed_roll_without_heart_has_standard_reaction(self):
         m=bot(NOW,_moodae_kind="roll")
         c=parse_roll(m)
         self.assertEqual(classify_character(m,c),"Roll")
-        self.assertFalse(claimable_character(m,c))
+        self.assertTrue(claimable_character(m,c))
+        self.assertEqual(claim_reaction(m,c),"💖")
+
+    def test_confirmed_button_roll_not_reacted(self):
+        m=dict(roll(777,emoji=None,button=True),_moodae_kind="roll")
+        self.assertIsNone(claim_reaction(m,parse_roll(m)))
 
     def test_referenced_lookup(self):
         ctx=CommandContext()
