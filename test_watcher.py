@@ -12,7 +12,9 @@ class WatcherTests(unittest.TestCase):
         self.w.active_guild="100"
         self.w.cache=OrderedDict()
         self.w.seen=set()
-        self.w.last_react=0
+        self.w.claim_epoch=object()
+        self.w.claim_executor=Mock()
+        self.w.claim_executor.submit.return_value=True
         self.w.threshold=Mock(); self.w.threshold.get.return_value="500"
         self.w.public_wishes=Mock(); self.w.public_wishes.get.return_value=True
         self.w.dry_run=Mock(); self.w.dry_run.get.return_value=True
@@ -124,5 +126,36 @@ class WatcherTests(unittest.TestCase):
         w.character_tree.insert.assert_called_once()
         w.character_tree.item.assert_called_once()
         self.assertEqual(w.character_records["1:0"]["roll"].kakera,123)
+
+    def test_consecutive_matching_rolls_are_submitted_without_fixed_cooldown(self):
+        self.w.dry_run.get.return_value=False
+        self.w.handle("MESSAGE_CREATE",self.message("1",value=501))
+        self.w.handle("MESSAGE_CREATE",self.message("2",value=502))
+        self.assertEqual(self.w.claim_executor.submit.call_count,2)
+        self.w.link.react.assert_not_called()  # mock executor has not run them
+
+    def test_immediate_worker_sends_once_and_reports_latency(self):
+        import queue
+        self.w.events=queue.Queue()
+        self.w.dry_run.get.return_value=False
+        self.w.link.can_monitor.return_value=True
+        self.w.link.react.return_value=True
+        self.w.handle("MESSAGE_CREATE",self.message("1",value=800))
+        callback=self.w.claim_executor.submit.call_args.args[0]
+        callback()
+        self.w.link.react.assert_called_once_with("201","1","❤️")
+        kind,data=self.w.events.get_nowait()
+        self.assertEqual(kind,"action")
+        self.assertIn("Reaction accepted in",data[-1])
+
+    def test_mode_change_cancels_queued_claim(self):
+        import queue
+        self.w.events=queue.Queue()
+        self.w.dry_run.get.return_value=False
+        self.w.handle("MESSAGE_CREATE",self.message("1",value=800))
+        callback=self.w.claim_executor.submit.call_args.args[0]
+        self.w.claim_epoch=object()
+        callback()
+        self.w.link.react.assert_not_called()
 
 if __name__=="__main__": unittest.main()
