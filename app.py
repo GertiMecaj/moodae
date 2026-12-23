@@ -10,6 +10,7 @@ from collections import OrderedDict
 from rules import MUDAE_ID, parse_characters, match_reason, normal_name, heart_emoji
 from discord_link import DiscordLink, APIError, safe_connection_message
 from roller import COMMANDS, RollBatch, run_batch
+from claims import ImmediateClaims
 
 # No telemetry, token files or remote service other than Discord.
 class Watcher:
@@ -26,11 +27,12 @@ class Watcher:
         self.roll_cancel = None
         self.cache = OrderedDict()
         self.seen = set()
-        self.last_react = 0.0
+        self.claim_executor=None
+        self.claim_epoch=object()
         self.character_records = OrderedDict()
         self.character_actions = {}
         self.build()
-        self.root.after(100, self.drain)
+        self.root.after(25, self.drain)
         self.root.protocol("WM_DELETE_WINDOW", self.close)
 
     def build(self):
@@ -160,6 +162,7 @@ class Watcher:
 
     def change_mode(self):
         self.stop_roller()
+        self.claim_epoch=object()  # cancel queued decisions from the previous mode
         if not self.dry_run.get():
             ok=messagebox.askyesno("Enable reactions?",
                "This will attempt one heart reaction per qualifying roll in the selected server using your personal account. Discord may restrict or terminate the account. Continue?")
@@ -365,6 +368,8 @@ class Watcher:
             target=str(channel["id"])
         self.active_guild=str(guild["id"])
         self.link=DiscordLink(token)
+        self.claim_epoch=object()
+        self.claim_executor=ImmediateClaims()
         self.cache.clear(); self.seen.clear()
         self.running=True
         self.status.set("Connecting…")
@@ -381,6 +386,11 @@ class Watcher:
 
     def disconnect(self):
         self.stop_roller()
+        self.claim_epoch=object()
+        executor=self.claim_executor
+        self.claim_executor=None
+        if executor:
+            executor.close()
         link=self.link
         self.running=False
         self.link=None
@@ -471,19 +481,26 @@ class Watcher:
                 self.set_character_result(key,outcome)
                 self.log(roll.name,roll.kakera,outcome)
                 continue
-            if time.monotonic()-self.last_react<1.0:
-                outcome="Skipped: one reaction per second limit"
-                self.set_character_result(key,outcome)
-                self.log(roll.name,roll.kakera,outcome)
-                continue
-            self.last_react=time.monotonic()
+            # Submit immediately to a bounded serial worker rather than imposing
+            # a fixed one-second cooldown between eligible reactions.
+            link=self.link
+            executor=self.claim_executor
+            epoch=self.claim_epoch
+            detected=time.monotonic()
             self.set_character_result(key,"Sending heart: "+reason)
             self.log(roll.name,roll.kakera,"Sending heart: "+reason)
-            link=self.link
-            def action(link=link,roll=roll,key=key,msg=dict(msg)):
+            def action(link=link,roll=roll,key=key,msg=dict(msg),epoch=epoch,detected=detected,mid=mid):
                 try:
-                    sent=link.react(str(msg["channel_id"]),mid,roll.emoji)
-                    outcome="Reaction accepted (claim not verified)" if sent else "Stopped before reaction"
+                    if epoch is not self.claim_epoch or link is not self.link:
+                        outcome="Cancelled before reaction"
+                    elif time.monotonic()-detected>5.0:
+                        outcome="Skipped: stale queued claim"
+                    elif not link.can_monitor(str(msg["channel_id"])):
+                        outcome="Skipped: monitor offline"
+                    else:
+                        sent=link.react(str(msg["channel_id"]),mid,roll.emoji)
+                        elapsed=round((time.monotonic()-detected)*1000)
+                        outcome=f"Reaction accepted in {elapsed} ms (claim not verified)" if sent else "Stopped before reaction"
                     self.events.put(("action",(link,key,roll.name,roll.kakera,outcome)))
                 except APIError as err:
                     self.events.put(("action",(link,key,roll.name,roll.kakera,str(err))))
@@ -491,7 +508,10 @@ class Watcher:
                         self.events.put(("halt",(link,"Authorization/rate limit; monitoring stopped")))
                 except Exception:
                     self.events.put(("action",(link,key,roll.name,roll.kakera,"Reaction failed; no retry")))
-            threading.Thread(target=action,daemon=True).start()
+            if not executor or not executor.submit(action):
+                outcome="Skipped: claim queue busy or disconnected"
+                self.set_character_result(key,outcome)
+                self.log(roll.name,roll.kakera,outcome)
 
     def drain(self):
         try:
