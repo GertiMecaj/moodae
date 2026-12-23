@@ -4,6 +4,7 @@ import threading
 import urllib.request
 import urllib.error
 import urllib.parse
+from roller import COMMANDS
 
 API = "https://discord.com/api/v10"
 GATEWAY = "wss://gateway.discord.gg/?v=10&encoding=json"
@@ -21,15 +22,19 @@ class DiscordLink:
     def __init__(self, token):
         self._token = token
         self._stop = threading.Event()
+        self._ready = threading.Event()
         self._socket = None
         self._seq = None
         self._send_lock = threading.Lock()
         self._opener = urllib.request.build_opener(NoRedirect())
 
-    def request(self, path, method="GET"):
-        req = urllib.request.Request(API + path, method=method,
-            headers={"Authorization": self._token, "User-Agent": "MudaeWatch/0.1",
-                     "Accept": "application/json"})
+    def request(self, path, method="GET", payload=None):
+        body = json.dumps(payload).encode("utf-8") if payload is not None else None
+        headers = {"Authorization": self._token, "User-Agent": "MudaeWatch/0.2",
+                   "Accept": "application/json"}
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+        req = urllib.request.Request(API + path, data=body, method=method, headers=headers)
         try:
             with self._opener.open(req, timeout=12) as response:
                 data = response.read()
@@ -43,6 +48,27 @@ class DiscordLink:
         result = self.request("/users/@me/guilds")
         return sorted(result or [], key=lambda x: x.get("name", "").casefold())
 
+    def guild_channels(self, guild_id):
+        if not str(guild_id).isdigit():
+            raise ValueError("Invalid server identifier")
+        result = self.request(f"/guilds/{guild_id}/channels")
+        # Text or announcement channels, not DMs, voice, categories or forums.
+        return sorted([c for c in (result or []) if c.get("type") in (0, 5)],
+                      key=lambda c: (c.get("position", 0), c.get("name", "").casefold()))
+
+    def is_ready(self):
+        return self._ready.is_set() and not self._stop.is_set()
+
+    def send_roll(self, channel_id, command):
+        if not self.is_ready():
+            return False
+        if not str(channel_id).isdigit() or command not in COMMANDS:
+            raise ValueError("Invalid channel or roll command")
+        result = self.request(f"/channels/{channel_id}/messages", "POST",
+                              {"content": command, "allowed_mentions": {"parse": []}})
+        # Some servers may accept the message but Mudae can still reject the roll.
+        return bool(isinstance(result, dict) and result.get("id"))
+
     def react(self, channel_id, message_id, emoji):
         if self._stop.is_set():
             return False
@@ -53,6 +79,7 @@ class DiscordLink:
         return True
 
     def stop(self):
+        self._ready.clear()
         self._stop.set()
         if self._socket:
             try:
@@ -67,7 +94,7 @@ class DiscordLink:
         except ImportError:
             status("Missing websocket-client. Run Start_Windows.bat or install requirements.txt.")
             return
-        self._stop.clear()
+        self._ready.clear()
 
         def send(payload):
             with self._send_lock:
@@ -90,9 +117,9 @@ class DiscordLink:
                     self._seq = packet["s"]
                 if op == 10:
                     interval = packet["d"]["heartbeat_interval"] / 1000
-                    threading.Thread(target=heartbeat, args=(interval,), daemon=True).start()
                     send({"op": 2, "d": {"token": self._token, "intents": 34305,
                         "properties": {"os": "desktop", "browser": "MudaeWatch", "device": "MudaeWatch"}}})
+                    threading.Thread(target=heartbeat, args=(interval,), daemon=True).start()
                 elif op == 1:
                     send({"op": 1, "d": self._seq})
                 elif op in (7, 9):
@@ -101,6 +128,7 @@ class DiscordLink:
                 elif op == 0:
                     kind = packet.get("t")
                     if kind == "READY":
+                        self._ready.set()
                         status("Gateway connected")
                     elif kind in ("MESSAGE_CREATE", "MESSAGE_UPDATE", "MESSAGE_REACTION_ADD", "MESSAGE_DELETE"):
                         event(kind, packet.get("d") or {})
@@ -108,11 +136,18 @@ class DiscordLink:
                 status("Gateway message could not be processed")
 
         def on_error(ws, error):
+            self._ready.clear()
             status("Gateway error (details withheld to protect credentials)")
 
         def on_close(ws, code, reason):
+            self._ready.clear()
             self._stop.set()
-            status("Disconnected" + (f" (code {code})" if code else ""))
+            message = "Disconnected" + (f" (code {code})" if code else "")
+            if code == 4003:
+                message += " — session not authenticated"
+            elif code == 4004:
+                message += " — authentication failed"
+            status(message)
 
         self._socket = websocket.WebSocketApp(GATEWAY, on_message=on_message,
                           on_error=on_error, on_close=on_close)
@@ -121,6 +156,7 @@ class DiscordLink:
         except Exception:
             status("Connection failed")
         finally:
+            self._ready.clear()
             self._stop.set()
             self._socket = None
             # The UI releases this object when disconnecting; token never written to disk.
