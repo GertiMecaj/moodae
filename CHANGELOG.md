@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0
+
+- Separate full-height Characters, Setup & rolling, and Activity tabs.
+- Record detected character messages whether or not they qualify for a claim, including owned characters and unknown kakera values.
+- Show detailed visible metadata: series, rank, wishes, ownership, source channel, claim method, and decision.
+- Update rows in place, handle multi-character embeds without ambiguous claims, and allow inspection of the original Discord message.
+- Broader parser with additional offline regression tests.
+
 ## 0.3.1
 
 - Restored the original server-list GET request construction and stable app identifier.
