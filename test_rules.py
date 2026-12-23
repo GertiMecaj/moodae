@@ -37,4 +37,58 @@ class RollTests(unittest.TestCase):
     def test_no_embed(self):
         self.assertIsNone(parse_roll({"author":{"id":MUDAE_ID},"content":"Wished by <@123>"}))
 
+class CharacterInfoTests(unittest.TestCase):
+    def test_series_ranks_owner_wish_and_kakera(self):
+        msg=roll(1234,"**Wished by:** <@123>",owned="Belongs to <@456>")
+        msg["mentions"]=[{"id":"123","username":"friend"},{"id":"456","global_name":"Owner"}]
+        msg["embeds"][0]["description"]="86 Eighty-Six\nClaims: #2,345\nLikes: #678\n<:kakera:12345> **1,234**"
+        msg["embeds"][0]["footer"]={"text":"Belongs to <@456>"}
+        c=parse_characters(msg)[0]
+        self.assertEqual(c.series,"86 Eighty-Six")
+        self.assertEqual(c.kakera,1234)
+        self.assertEqual(c.claims_rank,2345)
+        self.assertEqual(c.likes_rank,678)
+        self.assertIn("@friend", c.wished_by)
+        self.assertEqual(c.owner,"@Owner")
+        self.assertTrue(c.owned)
+        self.assertIsNone(match_reason(c,500,set()))
+
+    def test_character_without_value_or_claim_control(self):
+        msg=roll(123,emoji=None)
+        msg["embeds"][0]["description"]="Example series"
+        c=parse_characters(msg)[0]
+        self.assertEqual(c.name,"Example Character")
+        self.assertEqual(c.series,"Example series")
+        self.assertIsNone(c.kakera)
+        self.assertIsNone(c.emoji)
+
+    def test_image_less_ranked_character(self):
+        msg=roll(123,emoji=None)
+        del msg["embeds"][0]["image"]
+        msg["embeds"][0]["description"]="Example series\nClaims: #100\nKakera: 123"
+        c=parse_characters(msg)[0]
+        self.assertEqual(c.claims_rank,100)
+        self.assertEqual(c.kakera,123)
+
+    def test_fields_series_and_kakera(self):
+        msg=roll(600)
+        msg["embeds"][0]["description"]=""
+        msg["embeds"][0]["fields"]=[{"name":"Series","value":"Example Game"},{"name":"Kakera","value":"600"}]
+        c=parse_characters(msg)[0]
+        self.assertEqual(c.series,"Example Game")
+        self.assertEqual(c.kakera,600)
+
+    def test_non_character_heading_excluded(self):
+        msg=roll(500)
+        msg["embeds"][0]["author"]={"name":"Your harem"}
+        self.assertEqual(parse_characters(msg),[])
+
+    def test_two_characters_independent_values(self):
+        msg=roll(600)
+        second=roll(99)["embeds"][0]
+        second["author"]={"name":"Other Name"}
+        msg["embeds"].append(second)
+        c=parse_characters(msg)
+        self.assertEqual([(r.name,r.kakera,r.embed_index) for r in c],[("Example Character",600,0),("Other Name",99,1)])
+
 if __name__=="__main__": unittest.main()
