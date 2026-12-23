@@ -1,15 +1,15 @@
-# Mudae Watch 0.2 — local desktop prototype
+# Mudae Watch 0.3 — local desktop prototype
 
 This experimental Windows-friendly Python app monitors one selected Discord server for messages from Mudae (official bot ID 432610292342587392). It checks a strict greater-than kakera threshold (500 by default), publicly displayed wishlist indicators for any player, and an optional local character list.
 
 ## Important limitations
 
 - Discord disallows automating normal user accounts outside its official bot/OAuth API; using a personal token may lead to account termination. Friends' consent does not override Discord's policy. A personal token is a powerful credential; do not share it, send it to ChatGPT, or save it in code. This prototype accepts it only in local memory and sends it to Discord's own endpoints. It never stores it or transmits it to another service. It does not retrieve tokens from the Discord client.
-- The personal-account protocol is unsupported. Discord may refuse the server-list request, gateway login or reactions. This build has not been live-tested with an account. No bypass or retries are implemented.
+- Personal-account automation is unsupported. Discord may refuse server listing, message reads, gateway login, sending or reactions. This build has not been live-tested with an account. No authentication bypass or automatic request retries are implemented.
 - By default it does not send any reactions. Turn off Test mode only if you accept the risks.
 - It reacts only when a recognized heart reaction is actually on a matching message. If a roll uses a claim button, it will show an alert but will not press the button. It doesn't try to bypass claim restrictions.
 - It cannot see hidden/private wishlists; wishes must be visible in the same Mudae message or be entered into the local list. The parser recognizes common English wish phrases and kakera emoji/text formats. Unfamiliar variants can be missed. A successful HTTP reaction does not prove that a character was claimed.
-- It monitors live events in one chosen server, not earlier messages, DMs, or any other servers. It does not collect rewards in Mudae beyond the selected character reaction.
+- It monitors recent activity in one chosen server, not earlier messages, DMs, or any other servers. It does not collect rewards in Mudae beyond the selected character reaction.
 - It stops on risky auth/rate-limit failures, and never automatically retries a failed reaction.
 
 ## Windows setup
@@ -24,6 +24,17 @@ This experimental Windows-friendly Python app monitors one selected Discord serv
 
 macOS/Linux: run python3 -m venv .venv, then .venv/bin/python -m pip install -r requirements.txt, and .venv/bin/python app.py. Tkinter must be available.
 
+## Monitor connection
+
+Version 0.3 adds an authenticated REST option for users who cannot establish the unsupported personal-account Gateway session.
+
+- **REST — all text channels:** scans readable text channels in the chosen server, one request every two seconds. Inaccessible channels are skipped. On a large or busy server, a full scanning cycle can be longer than Mudae's claim window, and messages deeper than the latest 25 in a channel can be missed.
+- **REST — selected Mudae channel:** click **Load channels** in the Auto roller section, choose the Mudae text channel, then select this connection mode. This is faster and recommended for rolling and claiming from a dedicated channel.
+- **Gateway — experimental:** original message-event listener. A 4003 disconnect means Gateway authentication failed or the session was invalidated. Do not assume the REST option fixes the Gateway itself.
+- REST ignores messages predating monitoring and ones more than 30 seconds old to avoid stale claims. It notices recent reaction/claim updates in subsequent snapshots.
+- A 401 or 429 response stops the monitor; no automatic retries. With REST a live roller requires a successful read of the chosen roll channel. If the REST API refuses access, use a fresh credential that belongs to you or switch to an official bot-based design. Never share credentials.
+- No live Discord access was tested while developing this change.
+
 ## Auto roller
 
 - Select a server, click **Load channels**, and explicitly select the Mudae text channel.
@@ -31,7 +42,7 @@ macOS/Linux: run python3 -m venv .venv, then .venv/bin/python -m pip install -r 
 - Keep **Test mode** checked to simulate the batch without sending anything. To send real commands, uncheck Test mode, connect monitoring successfully, and confirm the batch.
 - Click **Start rolling** to run a finite batch and **Stop rolling** to interrupt it. It automatically stops when the batch is complete, when monitoring disconnects, or on a send error. No automatic retries or indefinite hourly repeating.
 - Count refers to commands sent, not Mudae-confirmed rolls. Mudae's own cooldowns and available rolls still apply; the app does not bypass them or automatically detect the number remaining.
-- If the status says `4003 — session not authenticated`, the live roller remains disabled by its connection check. Personal-account Gateway authentication remains unsupported and has not been resolved by this update.
+- If the Gateway status says `4003 — session not authenticated`, select one of the REST monitor modes and test read access. Live rolling remains disabled until the selected channel can be monitored.
 
 ## Install updates with GitHub Desktop
 
