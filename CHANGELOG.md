@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.1
+
+- Restored the original server-list GET request construction and stable app identifier.
+- Added sanitized, specific diagnostics for server-list loading and channel-list errors.
+- Improved response validation; distinguish an empty server list from a malformed response.
+- Regression tests cover DNS, TLS, timeout, rejected credentials, rate limits, non-JSON responses and normal server loading. Live connectivity is still unverified.
+
 ## 0.3.0
 
 - Added explicit REST polling for all text channels or a selected Mudae channel.
