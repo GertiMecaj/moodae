@@ -4,6 +4,7 @@ from unittest.mock import Mock
 from app import Watcher
 from test_rules import roll
 from rules import MUDAE_ID
+from message_kind import CommandContext
 
 class WatcherTests(unittest.TestCase):
     def setUp(self):
@@ -11,6 +12,7 @@ class WatcherTests(unittest.TestCase):
         self.w.running=True
         self.w.active_guild="100"
         self.w.cache=OrderedDict()
+        self.w.command_context=CommandContext()
         self.w.seen=set()
         self.w.claim_epoch=object()
         self.w.claim_executor=Mock()
@@ -157,5 +159,34 @@ class WatcherTests(unittest.TestCase):
         self.w.claim_epoch=object()
         callback()
         self.w.link.react.assert_not_called()
+
+    def test_verified_lookup_not_reported_as_waiting_or_claimed(self):
+        m=self.message(value=999,emoji=None)
+        m["_moodae_kind"]="lookup"
+        self.w.handle("MESSAGE_CREATE",m)
+        self.assertEqual(self.w.record_character.call_args.args[3],"Lookup — not a roll")
+        self.w.claim_executor.submit.assert_not_called()
+        self.w.root.bell.assert_not_called()
+
+    def test_lookup_reaction_never_causes_claim(self):
+        self.w.dry_run.get.return_value=False
+        m=self.message(value=999,emoji="❤️")
+        m["_moodae_kind"]="lookup"
+        self.w.handle("MESSAGE_CREATE",m)
+        self.w.claim_executor.submit.assert_not_called()
+        self.w.root.bell.assert_not_called()
+
+    def test_unverified_info_is_not_waiting_for_heart(self):
+        m=self.message(value=999,emoji=None)
+        self.w.handle("MESSAGE_CREATE",m)
+        self.assertEqual(self.w.record_character.call_args.args[3],"Unverified character info; no claim control")
+        self.w.root.bell.assert_not_called()
+
+    def test_confirmed_roll_without_heart_status(self):
+        m=self.message(value=999,emoji=None)
+        m["_moodae_kind"]="roll"
+        self.w.handle("MESSAGE_CREATE",m)
+        self.assertEqual(self.w.record_character.call_args.args[3],"Roll has no visible heart — manual claim")
+        self.w.root.bell.assert_not_called()
 
 if __name__=="__main__": unittest.main()
