@@ -1,0 +1,21 @@
+# Local Python environment / generated files
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+build/
+dist/
+*.spec
+
+# Keep local credentials and account data out of Git
+.env
+.env.*
+!.env.example
+*.token
+token.txt
+discord_token.txt
+credentials.json
+secrets.json
+local_settings.json
+*.log
