@@ -186,7 +186,36 @@ class WatcherTests(unittest.TestCase):
         m=self.message(value=999,emoji=None)
         m["_moodae_kind"]="roll"
         self.w.handle("MESSAGE_CREATE",m)
-        self.assertEqual(self.w.record_character.call_args.args[3],"Roll has no visible heart — manual claim")
-        self.w.root.bell.assert_not_called()
+        self.assertEqual(self.w.record_character.call_args.args[3],"Matched — add heart immediately")
+        self.w.root.bell.assert_called_once()
+        self.w.link.react.assert_not_called()  # Test mode
+
+    def test_confirmed_roll_immediately_adds_standard_heart(self):
+        import queue
+        self.w.events=queue.Queue()
+        self.w.dry_run.get.return_value=False
+        self.w.link.can_monitor.return_value=True
+        self.w.link.react.return_value=True
+        m=self.message(value=999,emoji=None)
+        m["_moodae_kind"]="roll"
+        self.w.handle("MESSAGE_CREATE",m)
+        callback=self.w.claim_executor.submit.call_args.args[0]
+        callback()
+        self.w.link.react.assert_called_once_with("201","1","💖")
+        self.w.handle("MESSAGE_REACTION_ADD",{"message_id":"1","user_id":MUDAE_ID,"emoji":{"name":"❤️"}})
+        self.w.claim_executor.submit.assert_called_once()
+
+    def test_queued_roll_already_owned_is_not_reacted(self):
+        import queue
+        self.w.events=queue.Queue()
+        self.w.dry_run.get.return_value=False
+        self.w.link.can_monitor.return_value=True
+        m=self.message(value=999,emoji=None)
+        m["_moodae_kind"]="roll"
+        self.w.handle("MESSAGE_CREATE",m)
+        callback=self.w.claim_executor.submit.call_args.args[0]
+        self.w.cache["1"]["embeds"][0]["footer"]={"text":"Belongs to Another Player"}
+        callback()
+        self.w.link.react.assert_not_called()
 
 if __name__=="__main__": unittest.main()
