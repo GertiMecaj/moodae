@@ -1,4 +1,4 @@
-# Mudae Watch 0.6.0 — local desktop prototype
+# Mudae Watch 0.6.1 — local desktop prototype
 
 This experimental Windows-friendly Python app monitors one selected Discord server for messages from Mudae (official bot ID 432610292342587392). It checks a strict greater-than kakera threshold (500 by default), publicly displayed wishlist indicators for any player, and an optional local character list.
 
@@ -31,6 +31,7 @@ The **Characters** tab now shows every recognized Mudae character message receiv
 - Double-click a row or select **View details** for all detected metadata and visible message text. Use Open Discord message to inspect the original.
 - Missing or hidden values are shown as unknown/not shown rather than guessed. The parser understands common English Mudae embed formats, both value-before and value-after kakera symbols, and labeled fields.
 - Reactions and other updates refresh each existing row; multiple character embeds produce separate rows without an ambiguous automatic claim.
+- The Message type column distinguishes **Roll**, **Lookup**, and **Unverified** when provenance or a visible claim control establishes the type. Check-character messages (such as `$im`) can still display information, but they are excluded from auto-claim even if a heart is added. An unverified character without a claim control is displayed without an alert. A confirmed roll without a visible heart is manual-only; configure Mudae to automatically add heart reactions for the current auto-claim implementation. In REST polling, the app briefly correlates nearby command category and message ID, without retaining unrelated messages or their contents. Ambiguous command sequences are not guessed.
 - The newest 1,000 detected characters are kept locally in memory for the current app session. This is not a database or a historical dump of every character in Mudae.
 - Actual message delivery and new/future embed variants may still be missed, and the REST polling limit and monitoring scope still apply. Live Discord testing is not performed during development.
 
