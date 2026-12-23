@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.2
+
+- Qualifying confirmed classic-reaction rolls get the standard 💖 immediately, without waiting for a pre-added heart.
+- Character lookups, unverified messages, owned characters, and button-only claims remain excluded from automatic reactions.
+- Revalidate the latest character and ownership state before sending a queued reaction; no duplicate attempts.
+- Offline regression tests verify direct-heart fallback and cancellation.
+
 ## 0.6.1
 
 - Distinguishes character lookup messages from rolls using direct reference/interaction metadata and unambiguous recent command context.
