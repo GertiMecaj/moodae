@@ -1,4 +1,4 @@
-# Mudae Watch 0.6.1 — local desktop prototype
+# Mudae Watch 0.6.2 — local desktop prototype
 
 This experimental Windows-friendly Python app monitors one selected Discord server for messages from Mudae (official bot ID 432610292342587392). It checks a strict greater-than kakera threshold (500 by default), publicly displayed wishlist indicators for any player, and an optional local character list.
 
@@ -7,7 +7,7 @@ This experimental Windows-friendly Python app monitors one selected Discord serv
 - Discord disallows automating normal user accounts outside its official bot/OAuth API; using a personal token may lead to account termination. Friends' consent does not override Discord's policy. A personal token is a powerful credential; do not share it, send it to ChatGPT, or save it in code. This prototype accepts it only in local memory and sends it to Discord's own endpoints. It never stores it or transmits it to another service. It does not retrieve tokens from the Discord client.
 - Personal-account automation is unsupported. Discord may refuse server listing, message reads, gateway login, sending or reactions. This build has not been live-tested with an account. No authentication bypass or automatic request retries are implemented.
 - By default it does not send any reactions. Turn off Test mode only if you accept the risks.
-- It reacts only when a recognized heart reaction is actually on a matching message. If a roll uses a claim button, it will show an alert but will not press the button. It doesn't try to bypass claim restrictions.
+- It reacts to matching rolls with an existing heart, or adds the standard 💖 immediately when command provenance identifies a roll in classic reaction mode. A button-only roll remains manual. It doesn't try to bypass claim restrictions.
 - It cannot see hidden/private wishlists; wishes must be visible in the same Mudae message or be entered into the local list. The parser recognizes common English wish phrases and kakera emoji/text formats. Unfamiliar variants can be missed. A successful HTTP reaction does not prove that a character was claimed.
 - It monitors recent activity in one chosen server, not earlier messages, DMs, or any other servers. It does not collect rewards in Mudae beyond the selected character reaction.
 - It stops on risky auth/rate-limit failures, and never automatically retries a failed reaction.
@@ -19,7 +19,7 @@ This experimental Windows-friendly Python app monitors one selected Discord serv
 3. Double-click Start_Windows.bat. The first run creates a local virtual environment; each subsequent run checks the cloned dependency list.
 4. Enter your own credential only in the app's masked token field. Click Load servers.
 5. Select a server. Modify the threshold and optional wishlist, then Start monitoring.
-6. Use Test mode while friends roll characters to check the parser. It will show qualifying heart-reaction rolls in Activity. The toggle requires confirmation before any live reaction is possible.
+6. Use Test mode while friends roll characters to check the parser. It will show qualifying rolls and simulated heart-reaction decisions in Activity. The toggle requires confirmation before any live reaction is possible.
 7. Stop or close the app to disconnect. Nothing is persisted.
 
 macOS/Linux: run python3 -m venv .venv, then .venv/bin/python -m pip install -r requirements.txt, and .venv/bin/python app.py. Tkinter must be available.
@@ -31,7 +31,7 @@ The **Characters** tab now shows every recognized Mudae character message receiv
 - Double-click a row or select **View details** for all detected metadata and visible message text. Use Open Discord message to inspect the original.
 - Missing or hidden values are shown as unknown/not shown rather than guessed. The parser understands common English Mudae embed formats, both value-before and value-after kakera symbols, and labeled fields.
 - Reactions and other updates refresh each existing row; multiple character embeds produce separate rows without an ambiguous automatic claim.
-- The Message type column distinguishes **Roll**, **Lookup**, and **Unverified** when provenance or a visible claim control establishes the type. Check-character messages (such as `$im`) can still display information, but they are excluded from auto-claim even if a heart is added. An unverified character without a claim control is displayed without an alert. A confirmed roll without a visible heart is manual-only; configure Mudae to automatically add heart reactions for the current auto-claim implementation. In REST polling, the app briefly correlates nearby command category and message ID, without retaining unrelated messages or their contents. Ambiguous command sequences are not guessed.
+- The Message type column distinguishes **Roll**, **Lookup**, and **Unverified** when provenance or a visible claim control establishes the type. Check-character messages (such as `$im`) can still display information, but they are excluded from auto-claim even if a heart is added. An unverified character without a claim control is displayed without an alert. A confirmed roll without a visible heart receives the standard 💖 directly in classic reaction mode, without waiting for Mudae to add it. Button-only and unverified messages remain manual or excluded. In REST polling, the app briefly correlates nearby command category and message ID, without retaining unrelated messages or their contents. Ambiguous command sequences are not guessed.
 - The newest 1,000 detected characters are kept locally in memory for the current app session. This is not a database or a historical dump of every character in Mudae.
 - Actual message delivery and new/future embed variants may still be missed, and the REST polling limit and monitoring scope still apply. Live Discord testing is not performed during development.
 
@@ -54,10 +54,10 @@ Version 0.3 adds an authenticated REST option for users who cannot establish the
 
 ## Faster reaction handling
 
-Version 0.5 submits a qualifying, visible-heart claim immediately to a bounded serial worker, without the old one-second artificial cooldown. A successful HTTP reaction reports elapsed milliseconds from **local detection** to the response, not from the moment Mudae posted the character. It does not prove the claim succeeded.
+Version 0.6.2 submits a qualifying confirmed roll immediately to a bounded serial worker, adding 💖 if Mudae has not supplied a heart yet, without the old one-second artificial cooldown. A successful HTTP reaction reports elapsed milliseconds from **local detection** to the response, not from the moment Mudae posted the character. It does not prove the claim succeeded.
 
 - Select **REST — selected Mudae channel** for a one-second polling interval. All-channel scanning stays at two seconds per request.
-- Start monitoring, and turn Test mode off only after confirming the risks. An actual visible emoji heart is still required; button-only claims remain manual.
+- Start monitoring, and turn Test mode off only after confirming the risks. Either a visible heart or confirmed roll provenance is required; button-only claims remain manual. For classic reaction mode, Moodae can add the standard heart itself.
 - Up to four reaction jobs can be active/queued; duplicate messages, stale queued jobs, and any job cancelled by a mode change/disconnect are not retried. A 401/403/429 response stops the connection.
 - Instantaneous claims cannot be guaranteed: REST polling, Mudae's timing/claim restrictions, another player's reaction, and network latency still affect results.
 
