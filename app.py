@@ -11,6 +11,7 @@ from rules import MUDAE_ID, parse_characters, match_reason, normal_name, heart_e
 from discord_link import DiscordLink, APIError, safe_connection_message
 from roller import COMMANDS, RollBatch, run_schedule
 from claims import ImmediateClaims
+from message_kind import CommandContext, classify_character, claimable_character
 
 # No telemetry, token files or remote service other than Discord.
 class Watcher:
@@ -26,6 +27,7 @@ class Watcher:
         self.channel_request = None
         self.roll_cancel = None
         self.cache = OrderedDict()
+        self.command_context=CommandContext()
         self.seen = set()
         self.claim_executor=None
         self.claim_epoch=object()
@@ -144,11 +146,11 @@ class Watcher:
         ttk.Button(table_head,text="Clear table",command=self.clear_character_table).pack(side="right",padx=(4,0))
         ttk.Button(table_head,text="View details",command=self.show_character_details).pack(side="right")
         grid=ttk.Frame(characters); grid.pack(fill="both",expand=True)
-        columns=("time","name","series","kakera","wished","ownership","channel","decision","claims","likes","control")
+        columns=("time","name","series","kakera","wished","ownership","channel","type","decision","claims","likes","control")
         self.character_tree=ttk.Treeview(grid,columns=columns,show="headings",height=8,selectmode="browse")
         for key,label,w,minw in [("time","Time",72,60),("name","Character",170,100),("series","Series",155,100),
                              ("kakera","Kakera",75,62),("wished","Wish",80,60),("ownership","Ownership",98,70),
-                             ("channel","Channel",90,70),("decision","Result",205,130),
+                             ("channel","Channel",90,70),("type","Message type",98,83),("decision","Result",205,130),
                              ("claims","Claims rank",85,70),("likes","Likes rank",85,65),("control","Claim control",100,70)]:
             self.character_tree.heading(key,text=label)
             self.character_tree.column(key,width=w,minwidth=minw,stretch=key in ("name","series","decision"),
@@ -202,12 +204,14 @@ class Watcher:
         ownership=roll.owner or ("Owned" if roll.owned else "Not stated")
         control=("Emoji" if roll.emoji else "Button" if roll.button else "Not visible")
         result=self.character_actions.get(key,result)
+        message_type=classify_character(msg,roll)
         record={"time":stamp,"roll":roll,"channel":self.channel_label(msg.get("channel_id")),
+                "message_type":message_type,"evidence":msg.get("_moodae_evidence"),
                 "guild_id":str(msg.get("guild_id") or ""),"channel_id":str(msg.get("channel_id") or ""),
                 "message_id":mid,"result":result}
         self.character_records[key]=record
         values=(stamp,roll.name,roll.series or "—",f"{roll.kakera:,}" if roll.kakera is not None else "—",
-                wish,ownership,record["channel"],result,
+                wish,ownership,record["channel"],message_type,result,
                 f"#{roll.claims_rank:,}" if roll.claims_rank is not None else "—",
                 f"#{roll.likes_rank:,}" if roll.likes_rank is not None else "—",control)
         if self.character_tree.exists(key):
@@ -251,7 +255,8 @@ class Watcher:
                 ("Public wish",roll.wished_by or ("Visible wish" if roll.wished else "Not shown")),
                 ("Owner",roll.owner or ("Owned (name not shown)" if roll.owned else "Not shown")),
                 ("Claim control","Emoji reaction" if roll.emoji else "Button" if roll.button else "Not visible"),
-                ("Channel",record["channel"]),("Result",record["result"])]
+                ("Channel",record["channel"]),("Message type",record["message_type"]),
+                ("Classification",record.get("evidence")),("Result",record["result"])]
         details=tk.Text(body,height=12,bg="#252b38",fg="#eef0f6",relief="flat",font=("Segoe UI",10),wrap="word")
         details.pack(fill="both",expand=True,pady=(9,9))
         for k,v in values:
@@ -386,6 +391,7 @@ class Watcher:
         self.claim_epoch=object()
         self.claim_executor=ImmediateClaims()
         self.cache.clear(); self.seen.clear()
+        self.command_context=CommandContext()
         self.running=True
         self.status.set("Connecting…")
         self.start_btn.configure(state="disabled"); self.load_btn.configure(state="disabled")
@@ -423,8 +429,17 @@ class Watcher:
         if not mid: return
         existing=self.cache.get(mid)
         if typ=="MESSAGE_CREATE":
-            if str(msg.get("guild_id"))!=self.active_guild or str((msg.get("author") or {}).get("id"))!=MUDAE_ID: return
-            self.cache[mid]=dict(msg)
+            if str(msg.get("guild_id"))!=self.active_guild: return
+            if str((msg.get("author") or {}).get("id"))!=MUDAE_ID:
+                # Gateway mode only: retain category and ID of visible Mudae commands.
+                self.command_context.remember(msg,msg.get("channel_id"))
+                return
+            msg=dict(msg)
+            if not msg.get("_moodae_kind"):
+                kind,evidence=self.command_context.evidence(msg,msg.get("channel_id"))
+                if kind:
+                    msg["_moodae_kind"]=kind; msg["_moodae_evidence"]=evidence
+            self.cache[mid]=msg
             self.cache.move_to_end(mid)
             while len(self.cache)>200:
                 old,_=self.cache.popitem(last=False)
@@ -435,6 +450,10 @@ class Watcher:
             return
         elif typ=="MESSAGE_UPDATE":
             existing.update(msg)
+            if not existing.get("_moodae_kind"):
+                kind,evidence=self.command_context.evidence(existing,existing.get("channel_id"))
+                if kind:
+                    existing["_moodae_kind"]=kind; existing["_moodae_evidence"]=evidence
         elif typ=="MESSAGE_REACTION_ADD":
             if str(msg.get("user_id"))!=MUDAE_ID or not heart_emoji(msg.get("emoji") or {}): return
             existing.setdefault("reactions",[]).append({"emoji":msg["emoji"],"count":1})
@@ -463,8 +482,13 @@ class Watcher:
             valid=False
         wishes={normal_name(x) for x in self.wishlist.get("1.0","end").splitlines() if x.strip()}
         for roll in rolls:
+            message_type=classify_character(msg,roll)
             reason=match_reason(roll,threshold,wishes,self.public_wishes.get()) if valid else None
-            if roll.owned:
+            if message_type=="Lookup":
+                decision="Lookup — not a roll"
+            elif message_type=="Unverified":
+                decision="Unverified character info; no claim control"
+            elif roll.owned:
                 decision="Already owned"
             elif not valid:
                 decision="Invalid threshold"
@@ -475,12 +499,12 @@ class Watcher:
             elif roll.button and not roll.emoji:
                 decision="Matched — claim button; manual"
             elif not roll.emoji:
-                decision="Matched — waiting for heart"
+                decision="Roll has no visible heart — manual claim"
             else:
                 decision="Matched"
             key=self.record_character(mid,roll,msg,decision)
             # All recognizable characters are displayed, independent of claim logic.
-            if not reason or len(rolls)>1:
+            if not reason or len(rolls)>1 or not claimable_character(msg,roll):
                 continue
             if not roll.emoji:
                 if roll.button and (mid,"button") not in self.seen:
@@ -512,6 +536,8 @@ class Watcher:
                         outcome="Skipped: stale queued claim"
                     elif not link.can_monitor(str(msg["channel_id"])):
                         outcome="Skipped: monitor offline"
+                    elif classify_character(self.cache.get(mid,msg),roll)=="Lookup":
+                        outcome="Cancelled: lookup identified"
                     else:
                         sent=link.react(str(msg["channel_id"]),mid,roll.emoji)
                         elapsed=round((time.monotonic()-detected)*1000)
